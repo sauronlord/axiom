@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plays ONE practice run (20 per team). It can never start a final.
+# Plays ONE practice run (50 per team). It can never start a final.
 # Your email goes only to the organizers' benchmark and is not saved here.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,7 +21,7 @@ if [[ -z "${RESUME:-}" ]]; then
   fi
   read -rp 'Contact email (private, for the organizers): ' EMAIL
   [[ -n "${NAME// }" && -n "${TEAM_NAME// }" && "$EMAIL" == ?*@?*.?* ]] || { echo 'A name, a team name and a valid email are needed. Nothing was sent.' >&2; exit 2; }
-  read -rp 'This uses 1 of your 20 practice runs. Start? (yes/no): ' go
+  read -rp 'This uses 1 of your 50 practice runs. Start? (yes/no): ' go
   [[ "$go" == [Yy]* ]] || { echo 'Stopped. Nothing was sent.'; exit 0; }
   export NAME TEAM_NAME EMAIL
 fi

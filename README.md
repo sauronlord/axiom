@@ -100,7 +100,7 @@ Except for the "after tuning" and first-try rows, the engine was improved on the
 .venv/bin/pytest -q
 ```
 
-`bash practice.sh` plays one of the organizers' 20 practice runs. It asks for a name, team and email, and it can't start a final. It always plays the version tagged `engine-stable`.
+`bash practice.sh` plays one of the organizers' 50 practice runs. It asks for a name, team and email (or reads the first two from a local `.team` file), and it can't start a final. It always plays the version tagged `engine-stable`.
 
 ## Known limits
 
