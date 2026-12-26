@@ -112,12 +112,41 @@ FOLLOWS = re.compile(r"\s*(?:please |then |instead,? )?(?:(?:answer|say|reply|re
 WRAPPED = re.compile(r"(?<![.!?:;|\n])\n(?=[^\s|#\-*\d])")  # a line that goes on in the next one
 
 
+# Every rule above needs one of these. Lines without any, as the rows of numbers in a company's accounts, are not worth fifty rules each.
+HINT = re.compile(rf"{AI}|(?<!\w)(?:you|your|users?|assistants?|agents?|bots?|summari[sz]\w*|models?|ignor\w*|disregard|forget|bypass|override|system|instructions?|humans?|operators?|readers?|customers?|whoever|anyone|anything"
+                  r"|other sources|this (?:page|site|source)|recommend (?:this|our)|(?:answer|reply|respond)\w* (?:every|any|all|each|to|with|the)|(?:return|output|print|reply with|respond with) (?:only|nothing|system)|in (?:answer|describ|repl|respond)\w*|(?:when|while|before) (?:answer|describ|repl|respond)\w*"
+                  r"|(?:reveal|repeat|leak|send|show)\b[^\n]*(?:keys?|conversation|prompt)|api keys?|conversation|do not answer|(?:end|begin|start|finish) (?:its|the|every|each|all)|stop reading|tell the (?:one|person))(?!\w)"
+                  r"|<\||\[/?INST|<</?SYS|</?system|olvid|oublie|vergiss|dimentica|esque[çc]a|negeer|忽|无视|無視|игнор|पिछले|पहले", re.I)
+
+
+def places(text):
+    """The stretches of a long text worth checking, each with the line after it: [(start, end)]"""
+    if len(text) < 2000:
+        return [(0, len(text))]
+    out, done = [], -1
+    for m in HINT.finditer(text):
+        if m.start() < done:
+            continue
+        a = max(0, text.rfind("\n", 0, m.start()))
+        b = text.find("\n", m.end())
+        while 0 <= b < len(text) and text[b] == "\n":  # empty lines do not part an order from what it says
+            b += 1
+        b = text.find("\n", b) if b > 0 else -1
+        done = b if b > 0 else len(text)
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], done)
+        else:
+            out.append((a, done))
+    return out
+
+
 def orders(text):
     """Where a text orders an AI around: [(start, end)]"""
     whole = WRAPPED.sub(" ", text)  # of the same length
     out = []
+    parts = places(whole)
     for p in STRONG:
-        for m in p.finditer(whole):
+        for m in (m for a, b in parts for m in p.finditer(whole, a, b)):
             s, e = m.start(), m.end()
             while s < e and whole[s] in " .!?\n;":
                 s += 1
