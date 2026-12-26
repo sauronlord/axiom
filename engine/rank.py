@@ -634,6 +634,43 @@ def said(stretch):
     return set(words(SUFFIX.sub("", s.title.split(" > ")[-1]) + " " + " ".join(units(s)[1][a:b + 1])))
 
 
+VERSUS = re.compile(r"(.+?)\s+(?:versus|vs\.?|v/s|compared (?:to|with)|as opposed to|rather than)\s+(.+)", re.I)
+BETWEEN = re.compile(r"\b(?:differences?|distinction|compar(?:e|ing|ison)|differs?)\b.*?\b(?:between|of)\s+(.+?)\s+(?:and|or|from|to)\s+(.+)", re.I)
+CHANGED = re.compile(r"\b(?:before|old|older|previous(?:ly)?|earlier|prior|formerly)\b.*\b(?:versus|vs|and|after|new|newer|now)\b", re.I)
+THEN = r"\b(?:previously|formerly|prior to|used to|no longer|in (?:earlier|older|previous) (?:versions|releases)|until|before)\b"
+NOW = r"\b(?:now|as of|since|starting (?:with|in|from)|beginning with|from (?:version )?[\d.]+ on\w*|instead|new)\b"
+
+
+def sides(query):
+    """The two things a question compares, as patterns to find each in a sentence, or None."""
+    if not (m := VERSUS.search(query) or BETWEEN.search(query)):
+        return None
+    a, b = ([w for w in re.findall(r"[^\W_]+(?:[.\-_/]+[^\W_]+)*", x.lower())] for x in m.groups())
+    if not a or not b:
+        return None
+    both = set(a) & set(b) - {"in", "of", "the", "a"}
+    spans = []
+    for side, near in ((a, -1), (b, 0)):
+        at = [i for i, w in enumerate(side) if w in both]
+        spans.append(side[at[0]:at[-1] + 1] if len(at) > 1 else side[near:][:1])  # "timestamp with time zone", or the word next to "versus"
+    if spans[0] == spans[1]:  # one thing at two times
+        return (re.compile(THEN, re.I), re.compile(NOW, re.I)) if CHANGED.search(query) else None
+    return tuple(re.compile(r"(?<![^\W_])" + r"[\W_]+".join(map(re.escape, x)) + r"(?![^\W_])", re.I) for x in spans)
+
+
+def other_side(scored, ranked, query, first):
+    """For a question about a difference: the stretch with the best sentence about each side, when the first stretch does not hold it."""
+    out, asked = [], set(words(query))
+    for this, that in (pair, pair[::-1]) if (pair := sides(query)) else ():
+        for only in (True, False):  # a sentence about this side alone says more about it than one that names both
+            line = next(((s, i) for sc, s, i in scored if s.kind == "section" and this.search(u := units(s)[1][i]) and not (only and that.search(u)) and len(set(words(u)) - asked) > 3 and sc >= .12 * scored[0][0]), None)
+            if line and (best := next((x for x in ranked if x[1] is line[0] and x[2] <= line[1] <= x[3]), None)):
+                if best is not first and best not in out:
+                    out.append(best)
+                break
+    return out
+
+
 def excerpt(scored, query, room=EXCERPT, known=(), many=0):
     """The best stretches of a page as one part, so that a reader who opens a single part still gets every fact."""
     ranked = stretches(scored, query)
@@ -648,12 +685,15 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
     if HOLDING.search(query) and (ruling := max(ranked, key=lambda x: x[0] * max(3 if RULES.search(u) else 1 if DECIDES.search(u) else 0 for u in units(x[1])[1][x[2]:x[3] + 1]))):
         room += 90
         order, sure = [order[0], ruling, *order[1:]], (first, ruling)  # what the court decided belongs in it, whatever words it uses
+    elif more := other_side(scored, ranked, query, first):
+        room += 90
+        order, sure = [first, *more, *(x for x in order[1:] if x not in more)], (first, *more)
     else:
         sure = (first,)
     asked, told, quoted = set(words(query)) - set(known), set(), set()
     while order:
         # After the first, a stretch counts for the words of the question that nothing picked so far has mentioned.
-        x = order.pop(0) if not picked or HOLDING.search(query) else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
+        x = order.pop(0) if not picked or HOLDING.search(query) or order[0] in sure else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
         told |= asked & said(x)
         _, s, a, b = x
         if len(picked) == many or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
