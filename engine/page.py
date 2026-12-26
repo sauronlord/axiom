@@ -476,6 +476,11 @@ def finish(page):
 
 def parse_html(html, url):
     soup = BeautifulSoup(html, "lxml")
+    if soup.head and not soup.body:  # a page may leave out <body>, and then all of it is taken for the head
+        body = soup.new_tag("body")
+        for x in [x for x in soup.head.contents if x.name not in ("title", "meta", "link", "base", "script", "style", "noscript", "template")]:
+            body.append(x.extract())
+        soup.head.insert_after(body)
     page = Page(url)
     n_scripts = sum(1 for x in soup.find_all("script") if x.get("src") or "json" not in (x.get("type") or ""))
     needs_js = bool(re.search(r"(?:enable|requires?|need|turn on) javascript|javascript (?:is )?(?:required|disabled)", str(soup.find_all("noscript")) + str(soup.body)[:3000], re.I))

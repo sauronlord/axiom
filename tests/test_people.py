@@ -38,3 +38,21 @@ def test_greek_letters_are_read_by_name():
     ("Regulation (EU) 2016/679 article 17", ("2016/679", "eur-lex.europa.eu")), ("best phone under 500", None)])
 def test_who_issues_a_numbered_document(query, out):
     assert issued(query) == out
+
+
+def test_rows_of_a_short_register_come_with_the_ones_that_change_them():
+    from engine.rank import get_slice, outline
+    rows = "".join(f"<tr><td>{a}</td><td>{b}</td><td>{c}</td></tr>" for a, b, c in [
+        ("12/K", "2025-03-01", "Bakery stall fee: 40 crowns"), ("19/K", "2025-07-01", "Bakery stall fee: 55 crowns"),
+        ("23/K", "2025-08-02", "Ordinance 19/K is suspended"), ("31/K", "2027-08-02", "Bakery stall fee: 60 crowns")])
+    p = parse_html(f"<html><head><title>Register | Orl Town</title></head><body><header>Orl Town</header><main><h1>Register of fees</h1><table><tr><th>No</th><th>Effect</th><th>Summary</th></tr>{rows}</table>"
+                   "<p>A suspended ordinance has no effect until the suspension is lifted by the council.</p></main><footer>Orl Town</footer></body></html>", "https://orl.example/register")
+    for q in ("Orl Town bakery stall fee", "Orl Town register of fees"):
+        first = get_slice(p, outline(p, q, 3)[0]["slice_id"])
+        assert "19/K is suspended" in first.content and "has no effect" in first.content or "register" in q and first.kind == "table", (q, first)
+        assert "Orl Town" not in first.content
+
+
+def test_a_page_without_a_body_tag_is_read():
+    p = parse_html("<!doctype html><title>Fees</title><header>Orl Town</header><main><h1>Fees</h1><p>The stall fee is 55 crowns.</p></main>", "https://orl.example/fees")
+    assert any("55 crowns" in s.content for s in p.slices)

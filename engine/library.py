@@ -27,7 +27,7 @@ COMPANIES = {"at": 0, "names": {}, "tickers": {}}
 def plain_name(text):
     """The words of a company's name, without endings such as Inc."""
     ws = re.findall(r"[a-z0-9&]+", re.sub(r"['’]s?\b", "", text.lower()).replace(".com", " ").split("/")[0])
-    while len(ws) > 1 and ws[-1] in ENDINGS:
+    while len(ws) > 1 and (ws[-1] in ENDINGS or ws[-1] in ("&", "and")):  # "Merck & Co., Inc." is said as "Merck"
         ws.pop()
     return tuple(ws[1:] if len(ws) > 1 and ws[0] == "the" else ws)
 

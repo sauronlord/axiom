@@ -566,7 +566,7 @@ def stretches(scored, query):
     def worth(of):  # each further sentence adds less, so a long run of faint matches does not beat one that answers
         return sum(v * .4 ** n for n, v in enumerate(sorted(of, reverse=True)[:5]))
     for sc, s, i in scored:
-        if s.kind == "section":
+        if s.kind == "section" and SUFFIX.sub("", s.title) not in MINOR and s.tokens >= 8:  # a site's name or footer says nothing
             value.setdefault(s.slice_id, (s, {}))[1][i] = sc
     for s, of in value.values():
         size = [tokens(u) + 1 for u in units(s)[1]]
@@ -734,6 +734,13 @@ def outline(page, query, most, dates=()):
     # "Customer reviews of X" asks for all of them, not for the few lines that repeat the question's words.
     if (m := WHOLE_SET.search(query)) and (s := next((s for s in page.slices if s.kind == "section" and s.tokens <= 1500 and m[1].lower().rstrip("s") in SUFFIX.sub("", s.title.split(" > ")[-1]).lower()), None)):
         order = [s] + [x for x in order if x is not s]
+    # Several rows of a short table are given with the rest of it, and with the notes of a short page: what is left out may be the exception or the suspension.
+    if order and (m := re.match(r"([^~+]+)~\d+(?:\.\d+)+(?:\+|$)", order[0].slice_id)) and (t := next((s for s in page.slices if s.slice_id == m[1]), None)) and t.kind == "table" and t.tokens <= 250:
+        notes = [s for s in page.slices if s.kind == "section" and SUFFIX.sub("", s.title) not in MINOR and s.tokens >= 8]
+        name = order[0].title
+        order = [join([t, *notes[:3]]) if notes and sum(s.tokens for s in notes) <= 250 else t] + [s for s in order[1:] if s is not t]
+        if order[0] is not t:
+            order[0].title = name
     # Menus, footers and lone headings only cost the reader; they are listed when there is nothing else.
     real = [s for s in order if s.kind != "section" or s.tokens >= 5 and SUFFIX.sub("", s.title) not in MINOR]
     return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 70 if "~" not in s.slice_id else 150), "tokens": s.tokens}

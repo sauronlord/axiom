@@ -254,7 +254,7 @@ async def announcements(client, query):
     return [h for l in lists if isinstance(l, list) for h in l]
 
 
-FIRST_HAND = re.compile(r"\b(?:prizes?|awards?|awarded|laureates?|official|first-party|history|pricing|price|limits?|quotas?|security)\b", re.I)
+FIRST_HAND = re.compile(r"\b(?:prizes?|awards?|awarded|laureates?|official|first-party|history|pricing|price|limits?|quotas?|security|registry|registries)\b", re.I)
 
 
 BRANDS = {"azure": "microsoft.com", "gcp": "google.com", "firebase": "google.com", "aws": "amazon.com"}  # a product family whose maker has another name
