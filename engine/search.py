@@ -464,7 +464,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
 
-    if not search_url and not role and RESEARCH.search(query) and not any(h.get("original") for h in hits) and left() > 5 and (paper := cited_paper(hits)):
+    if not search_url and not role and not newest and RESEARCH.search(query) and not any(h.get("original") for h in hits) and left() > 5 and (paper := cited_paper(hits)):
         first = next((h for h in hits if canon(h["url"]) == canon(paper)), {"url": paper, "title": "", "snippet": ""})
         if not first.get("page"):
             await read_all(fetcher, [first], account, min(6, left() - 2))
