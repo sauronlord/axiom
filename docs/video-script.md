@@ -12,13 +12,13 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 
 **Show the front page. Don't click yet.**
 
-> "AI agents search the web with tools made for people. They need one line, and they get the whole page. It's slow, it costs a lot, and the page might be out of date. This is Slice. It finds the page and gives the agent only the line it needs."
+> "AI agents search the web with tools made for people. They need one line, and they get the whole page. It's slow, it costs a lot, and the page might be out of date. This is Axiom. It finds the page and gives the agent only the line it needs."
 
 ## 2. A question to the whole web (0:20 to 0:55)
 
 **Type `Which state in India has the most people?` and press Enter.** It takes about 7 seconds.
 
-> "I'm asking the live web. Slice is searching, opening pages and comparing sources."
+> "I'm asking the live web. Axiom is searching, opening pages and comparing sources."
 
 **When the answer shows, point at the yellow "Uttar Pradesh", then the yellow row on the right, then the list on the left.**
 
@@ -28,11 +28,11 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 
 **Click in the question box, select all, type `Who won the 2031 Cricket World Cup?` and press Enter.** It takes about 8 seconds.
 
-> "What if there is no answer? It hasn't happened yet, and Slice says so. It doesn't make one up."
+> "What if there is no answer? It hasn't happened yet, and Axiom says so. It doesn't make one up."
 
 ## 4. One number inside a PDF (1:15 to 1:45)
 
-**Click the Slice logo at the top left. Click "ResNet-152 error rate, in a PDF".**
+**Click the Axiom logo at the top left. Click "ResNet-152 error rate, in a PDF".**
 
 > "Now a research paper. The answer is one number in a table on page six."
 

@@ -1,4 +1,4 @@
-# Slice
+# Axiom
 
 A search engine for AI agents. It finds the right page, then hands over only the piece that answers the question, word for word, with its source. Built for Hack the Flame 2.0, Produck track (contract `agent-search/1`).
 
@@ -6,7 +6,7 @@ There are no AI model calls inside it. Everything is done by rules you can read 
 
 ## The problem
 
-An agent that opens a web page usually gets all of it: tens of thousands of tokens, often out of date, sometimes with hidden text telling the agent what to do. Slice goes after three of those blockers:
+An agent that opens a web page usually gets all of it: tens of thousands of tokens, often out of date, sometimes with hidden text telling the agent what to do. Axiom goes after three of those blockers:
 
 1. **The whole page comes back.** Pages and PDFs are cut into sections, tables and charts. `/inspect` lists the exact sentence or table row first, then whole sections. `/open` returns one piece, unchanged.
 2. **Pages can give orders.** Hidden text and sentences that order an AI around are removed and reported as `injection`.

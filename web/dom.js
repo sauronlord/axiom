@@ -1,4 +1,4 @@
-export const NAME = "Slice"; // the product name, used everywhere on the page
+export const NAME = "Axiom"; // the product name, used everywhere on the page
 
 // Small helpers. Page text only ever goes in through textContent, never as HTML.
 export const $ = id => document.getElementById(id);

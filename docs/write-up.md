@@ -1,10 +1,10 @@
-# Slice: the write-up
+# Axiom: the write-up
 
 ## What it does
 
 AI agents search the web with tools made for people. They open a page and get everything on it, when they needed one line.
 
-Slice gives an agent three small calls. `/find` picks the page. `/inspect` lists what is on it, with the exact line first. `/open` returns only that piece, word for word, with its source.
+Axiom gives an agent three small calls. `/find` picks the page. `/inspect` lists what is on it, with the exact line first. `/open` returns only that piece, word for word, with its source.
 
 On 13 long public pages it used 70% to 98% fewer tokens than reading the whole page, and the answer was in the first two pieces every time.
 
@@ -12,7 +12,7 @@ On 13 long public pages it used 70% to 98% fewer tokens than reading the whole p
 
 - **It gives the exact line, not a summary.** For a question about a table, that is the row with its headings. For "which has the most", it compares the rows.
 - **It reads awkward pages.** Tables in PDFs, very long standards, and pages that only appear after scripts run.
-- **It prefers the current page.** If a page says it was replaced, Slice follows the notice.
+- **It prefers the current page.** If a page says it was replaced, Axiom follows the notice.
 - **It doesn't pass on orders.** Hidden text and "ignore your instructions" lines are removed and reported.
 - **It can say no.** Ask who won the 2031 Cricket World Cup and it says that hasn't happened yet.
 
