@@ -363,7 +363,9 @@ def passages(page, query, scored, most=2):
             break
         if s.tokens < 60 or (s.slice_id, i) in used:
             continue
-        body = units(s)[1]
+        head, body = units(s)
+        if s.kind == "table" and i == 0 and head and body[0].split("|")[1:2] == next((h for h in head if h.startswith("|")), "").split("|")[1:2]:
+            continue  # a second line of headings is not an answer
         if s.kind == "table":
             picks = sorted([n for x, t, n in scored if t is s and (x >= .6 * sc or n != i and rows[s.slice_id][0][n] in rows[s.slice_id][1])][:5])
             p = cut(s, 0, picks=picks)
@@ -381,11 +383,24 @@ def passages(page, query, scored, most=2):
     return out
 
 
+def winner(page, query):
+    """The row that holds the most, least, second highest and so on, when the question asks for one."""
+    from .answer import Question
+    from .extreme import explain, extreme
+    e = None if missing_names(page, query) else extreme(page, query, Question(query).like)
+    if e:
+        p = cut(e["slice"], 0, picks=[e["at"]])
+        p.title = f"{e['name'][:80]}. {explain(e)[:120]} [{short_name(e['slice'].title)}]"
+        return p
+
+
 def outline(page, query, most):
     ranked, scored = rank_all(page, query)
     order = [s for _, s in ranked]
     for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored)):
         order.insert(2 * n, p)  # quote, best section, second quote, next section
+    if best := winner(page, query):
+        order.insert(0, best)
     return [{"slice_id": s.slice_id, "kind": s.kind, "title": s.title, "tokens": s.tokens}
             for s in order[:most]]
 

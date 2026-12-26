@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from engine.answer import ask, not_yet, read_page, unknown
-from engine.fetch import EngineError, Fetcher
+from engine.fetch import CALL_SECONDS, LARGE_SECONDS, EngineError, Fetcher
 from engine.page import tokens
 from engine.rank import best_line, get_slice, missing_names, outline as make_outline
 from engine.search import find
@@ -110,11 +110,17 @@ def check(call):
     return call.account.model_dump() if call.account else None
 
 
-async def within(seconds, job):
+async def within(seconds, job, large=lambda: False):
+    """Runs the job, for longer than `seconds` only when `large` says that a large source is on its way."""
+    task = asyncio.ensure_future(job)
     try:
-        return await asyncio.wait_for(job, seconds)
-    except asyncio.TimeoutError:
-        raise EngineError("internal", "The request took too long.")
+        if not (await asyncio.wait({task}, timeout=seconds))[0] and large():
+            await asyncio.wait({task}, timeout=LARGE_SECONDS - seconds)
+        if task.done():
+            return task.result()
+        raise EngineError("internal", "The site is too slow to answer in time. Asking again may work.")
+    finally:
+        task.cancel()
 
 
 def size(x):
@@ -124,7 +130,7 @@ def size(x):
 @app.post("/find")
 async def do_find(r: Find, req: Request):
     account = check(r)
-    results = await within(19, find(req.app.state.fetcher, r.query, r.role, r.freshness and r.freshness.max_age_days,
+    results = await within(CALL_SECONDS, find(req.app.state.fetcher, r.query, r.role, r.freshness and r.freshness.max_age_days,
                                     r.source and r.source.search_url, account))
     return {"results": results}
 
@@ -139,9 +145,13 @@ def not_there(page, query):
 
 @app.post("/inspect")
 async def do_inspect(r: Inspect, req: Request):
-    page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
-    # The exact sentence or row first, then whole sections, best match first.
-    outline = await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
+    account = check(r)
+
+    async def read():
+        page = await req.app.state.fetcher.page(r.url, account)
+        # The exact sentence or row first, then whole sections, best match first.
+        return page, await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
+    page, outline = await within(CALL_SECONDS, read(), lambda: req.app.state.fetcher.large(r.url, account))
     warnings = page.warnings + not_there(page, r.query)
     while size([outline, warnings]) > 60_000:
         outline.pop()
@@ -154,7 +164,8 @@ async def do_inspect(r: Inspect, req: Request):
 
 @app.post("/open")
 async def do_open(r: Open, req: Request):
-    page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
+    account = check(r)
+    page = await within(CALL_SECONDS, req.app.state.fetcher.page(r.url, account), lambda: req.app.state.fetcher.large(r.url, account))
     s = get_slice(page, r.slice_id)
     if not s:
         raise EngineError("not_found", "No such slice. Call /inspect again for current slice IDs.")
@@ -189,7 +200,7 @@ app.mount("/demo/assets", StaticFiles(directory=os.path.join(HERE, "web")))
 @app.post("/demo/compare")
 async def compare(r: Compare, req: Request):
     """The whole page next to the slice an agent would open."""
-    page = await within(55, req.app.state.fetcher.page(r.url))
+    page = await within(CALL_SECONDS, req.app.state.fetcher.page(r.url), lambda: req.app.state.fetcher.large(r.url))
     outline = await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
     if not outline:
         raise EngineError("not_found", "There is nothing readable on that page.")

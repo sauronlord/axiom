@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import time
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -18,6 +19,7 @@ from .works import referenced, titled
 
 log = logging.getLogger("engine")
 READ_SECONDS = 9
+SEARCH_SECONDS = 7  # for a site's own search
 CANDIDATES = 14
 
 
@@ -141,9 +143,11 @@ def read_hits(body, ctype, url):
 
 
 async def site_search(fetcher, search_url, query, account):
+    until = asyncio.get_running_loop().time() + SEARCH_SECONDS
+
     async def one(q):
         try:
-            url, status, ctype, body, _ = await fetcher.raw(fill(search_url, q), account)
+            url, status, ctype, body, _ = await fetcher.raw(fill(search_url, q), account, until=until)
             return read_hits(body, ctype, url) if status < 400 else []
         except Exception as e:
             log.warning("site search failed: %s", type(e).__name__)
@@ -156,7 +160,8 @@ async def site_search(fetcher, search_url, query, account):
     if len(hits) < 3:
         u = urlsplit(search_url)
         try:
-            home = await fetcher.page(f"{u.scheme}://{u.netloc}/", account)
+            async with asyncio.timeout_at(until):
+                home = await fetcher.page(f"{u.scheme}://{u.netloc}/", account)
             hits += [{"url": l, "title": t, "snippet": ""} for l, t in home.links if urlsplit(l).netloc == u.netloc and urlsplit(l).path != u.path]
         except Exception:
             pass
@@ -225,6 +230,8 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
 
 
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
+    began = time.monotonic()
+    left = lambda: max(.5, 16.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)
         if role:
@@ -241,13 +248,13 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         hits += [h for group in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in group if h]
     hits = dedupe(hits)[:CANDIDATES]
     tell("reading", len(hits))
-    await read_all(fetcher, hits, account, seconds or READ_SECONDS, tell)
+    await read_all(fetcher, hits, account, min(seconds or READ_SECONDS, left()), tell)
 
     # A replaced page points at the current one, which search may have missed.
     known = {canon(h["url"]) for h in hits}
     extra = dedupe([{"url": h["page"].superseded_by, "title": "", "snippet": ""} for h in hits
                     if h.get("page") and h["page"].superseded_by and canon(h["page"].superseded_by) not in known])[:4]
-    await read_all(fetcher, extra, account, 4)
+    await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
     hits = same_text(hits)

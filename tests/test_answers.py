@@ -54,3 +54,11 @@ def test_kinds_and_words():
     assert words("lakes pages cities") == words("lake page city")
     assert "china" not in facts("name", "India overtook China in 2023.", "most populous country")
     assert private("what is my pin") and not private("what is my ip address")
+
+
+def test_an_agent_gets_the_winning_row_first():
+    from engine.rank import get_slice, outline
+    p = page(STATES)
+    first = outline(p, "which province has the most population", 5)[0]
+    assert first["title"].startswith("Bel. Highest of 4 rows") and "| Bel |" in get_slice(p, first["slice_id"]).content
+    assert not outline(p, "capital of Ama", 5)[0]["title"].startswith("Ama. Highest")

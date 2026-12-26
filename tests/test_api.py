@@ -228,6 +228,20 @@ def test_find_keeps_the_plain_page_when_the_browser_is_too_slow(api, site, monke
     assert next(x for x in r if x["url"].endswith("/js"))["trust"] != .35  # .35 means the page was never read
 
 
+def test_a_browser_that_will_not_close_cannot_hold_up_a_call(api, site, monkeypatch):
+    import asyncio, time
+    from engine.browser import Browser
+    async def stuck(self, url, cookies, seconds, agent):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(25)  # closing the tab hangs too
+    monkeypatch.setattr(Browser, "render", stuck)
+    began = time.monotonic()
+    d = api("/inspect", url=site + "/spin", query="anything")
+    assert time.monotonic() - began < 12 and "warnings" in d  # the plain page is used instead
+
+
 def test_exact_sentence_through_the_api(api, site):
     o = api("/inspect", url=site + "/long", query="upload limit per minute")["outline"]
     s = api("/open", url=site + "/long", slice_id=o[0]["slice_id"])
@@ -359,3 +373,96 @@ def test_a_picked_source_opens_at_its_own_line(api, site):
 def test_a_similar_name_is_not_the_one_asked_about(line, query, out):
     from engine.answer import rival
     assert rival(line, query) is out
+
+
+def small_pdf(text):
+    stream = f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET"
+    parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+             "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>",
+             f"<</Length {len(stream)}>>stream\n{stream}\nendstream"]
+    out, at = "%PDF-1.4\n", []
+    for n, p in enumerate(parts, 1):
+        at.append(len(out))
+        out += f"{n} 0 obj{p}endobj\n"
+    x = len(out)
+    out += "xref\n0 5\n0000000000 65535 f \n" + "".join(f"{a:010} 00000 n \n" for a in at) + f"trailer<</Size 5/Root 1 0 R>>\nstartxref\n{x}\n%%EOF"
+    return out.encode()
+
+
+PDF = small_pdf("The survey counted 42 reefs in the northern bay this year.")
+
+
+@pytest.fixture(scope="module")
+def slow():
+    """A site that sends a page drop by drop, or redirects slowly for ever."""
+    import time
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/hop"):
+                time.sleep(.4)
+                self.send_response(302)
+                self.send_header("Location", f"/hop{self.path}")
+                return self.end_headers()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf" if self.path == "/pdf" else "text/html")
+            if self.path == "/pdf":
+                self.send_header("Content-Length", str(len(PDF)))
+            self.end_headers()
+            if self.path == "/pdf":
+                Slow.pdfs = getattr(Slow, "pdfs", 0) + 1
+                time.sleep(2)
+                return self.wfile.write(PDF)
+            try:
+                self.wfile.write(b"<title>Drip</title><h1>Upload limits</h1><p>Uploads are limited to 137 per minute.</p>")
+                for _ in range(60):
+                    self.wfile.write(b"<p>Background detail about other things, going on for a while.</p>" * 5)
+                    time.sleep(.2)
+            except OSError:
+                pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    s.site = f"http://127.0.0.1:{s.server_port}"
+    s.count = lambda: Slow.pdfs
+    yield s
+    s.shutdown()
+
+
+def test_a_slow_pdf_is_ready_when_asked_for_again(api, slow, monkeypatch):
+    import engine.fetch as f
+    import server
+    monkeypatch.setattr(f, "FETCH_SECONDS", 1)
+    monkeypatch.setattr(server, "CALL_SECONDS", 1)
+    assert "again" in api("/inspect", url=slow.site + "/pdf", query="reef")["error"]["message"]
+    monkeypatch.setattr(server, "CALL_SECONDS", 10)
+    assert "42 reefs" in api("/inspect", url=slow.site + "/pdf", query="how many reefs")["outline"][0]["title"]
+    assert slow.count() == 1
+
+
+def test_a_large_pdf_gets_the_longer_limit(api, slow, monkeypatch):
+    import engine.fetch as f
+    import server
+    monkeypatch.setattr(f, "FETCH_SECONDS", 1)
+    monkeypatch.setattr(f, "LARGE_BYTES", 100)
+    monkeypatch.setattr(server, "CALL_SECONDS", 1)
+    assert "42 reefs" in api("/inspect", url=slow.site + "/pdf", query="how many reefs")["outline"][0]["title"]
+
+
+def test_a_slow_site_cannot_hold_up_a_call(api, slow, monkeypatch):
+    import time
+    import engine.fetch as f
+    assert f.FETCH_SECONDS < f.CALL_SECONDS < 20  # the organizers' runner stops waiting after 20 seconds
+    monkeypatch.setattr(f, "FETCH_SECONDS", 1)
+    began = time.monotonic()
+    d = api("/inspect", url=slow.site + "/drip", query="upload limit per minute")
+    assert time.monotonic() - began < 4 and "partial" in [w["code"] for w in d["warnings"]]  # what arrived is still used
+    assert "137 per minute" in api("/open", url=slow.site + "/drip", slice_id=d["outline"][0]["slice_id"])["content"]
+    began = time.monotonic()
+    assert api("/inspect", url=slow.site + "/hop", query="x")["error"]["code"] == "internal"
+    assert time.monotonic() - began < 3
+    began = time.monotonic()
+    api("/find", query="upload limit", source={"search_url": slow.site + "/hop?q={query}"})
+    assert time.monotonic() - began < 8

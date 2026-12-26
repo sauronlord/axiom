@@ -92,4 +92,9 @@ class Browser:
                     await asyncio.sleep(.25)
                 return page.url, await page.evaluate(MARK)
             finally:
-                await ctx.close()
+                try:
+                    await asyncio.wait_for(ctx.close(), 5)
+                except Exception:
+                    if self.chrome is chrome:
+                        self.chrome = None  # it has hung, so the next page gets a new one
+                        asyncio.ensure_future(chrome.close()).add_done_callback(lambda t: t.cancelled() or t.exception())

@@ -9,6 +9,7 @@ import re
 import socket
 import time
 from urllib.parse import urljoin, urlsplit
+from contextlib import aclosing
 
 import httpx
 from bs4 import BeautifulSoup
@@ -18,6 +19,11 @@ from .page import Page, parse_html, parse_pdf, parse_text
 log = logging.getLogger("engine")
 MAX_BYTES = 40_000_000
 TTL = 300
+CALL_SECONDS = 18.5  # the contract allows 20 for a call
+LARGE_SECONDS = 55  # and 60 for a large source
+LARGE_BYTES = 3_000_000
+FETCH_SECONDS = 12  # for one page to arrive, sign-in and redirects included
+PDF_SECONDS = 90  # half a PDF is no use, so its download goes on and the next call finds it ready
 AGENT = "Mozilla/5.0 (compatible; agent-search/1)"
 
 
@@ -53,17 +59,41 @@ def origin(url):
 class Fetcher:
     def __init__(self):
         from .browser import Browser
-        self.cache, self.jars, self.locks, self.interim, self.browser = {}, {}, {}, {}, Browser()
+        self.cache, self.jars, self.locks, self.interim, self.going, self.jobs, self.browser = {}, {}, {}, {}, {}, {}, Browser()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), headers={
             "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,application/pdf,text/markdown,*/*;q=0.5",
             "Accept-Language": "en"}, limits=httpx.Limits(max_connections=60))
 
     async def close(self):
+        for job in list(self.going.values()):
+            job.cancel()
         await self.client.aclose()
         await self.browser.close()
 
-    async def raw(self, url, account=None, method="GET", data=None, jar=None):
-        """Follows redirects by hand so every hop is checked and cookies stay on their origin."""
+    async def raw(self, url, account=None, method="GET", data=None, jar=None, until=None, job=None):
+        """Follows redirects by hand so every hop is checked and cookies stay on their origin.
+        `until` is a time by the event loop's clock. A page still arriving then is cut there, and `job` says so."""
+        body, head = bytearray(), None
+        try:
+            async with asyncio.timeout_at(until or asyncio.get_running_loop().time() + FETCH_SECONDS) as limit, aclosing(self.receive(url, account, method, data, jar)) as pieces:
+                longer = asyncio.get_running_loop().time() + PDF_SECONDS
+                async for head, chunk in pieces:
+                    if longer and job is not None and "pdf" in head[2]:
+                        limit.reschedule(longer)
+                        longer = None
+                        job["large"] = head[4] > LARGE_BYTES
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        break
+        except TimeoutError:
+            if job is None or len(body) < 1000 or "pdf" in head[2]:
+                raise httpx.ReadTimeout("The page took too long.")
+            job["cut"] = True
+        url, status, ctype, enc, _ = head
+        return url, status, ctype, bytes(body), enc
+
+    async def receive(self, url, account, method, data, jar):
+        """Yields (address, status, type, encoding, announced size) with each piece of the page."""
         home = origin(account["login_url"] or url) if account else None
         for _ in range(8):
             await check_url(url)
@@ -86,22 +116,21 @@ class Fetcher:
                     elif data is not None and origin(url) != home:
                         raise EngineError("blocked", "The sign-in form redirected to another site.")
                     continue
-                body = bytearray()
+                head = url, r.status_code, r.headers.get("content-type", "").lower(), r.charset_encoding, int(r.headers.get("content-length") or 0)
+                yield head, b""
                 async for chunk in r.aiter_bytes():
-                    body += chunk
-                    if len(body) > MAX_BYTES:
-                        break
-                return url, r.status_code, r.headers.get("content-type", "").lower(), bytes(body), r.charset_encoding
+                    yield head, chunk
+                return
         raise EngineError("blocked", "The page redirected too many times.")
 
-    async def sign_in(self, account):
+    async def sign_in(self, account, until):
         key = self.key("", account)
         async with self.locks.setdefault(key, asyncio.Lock()):
             if key in self.jars:
                 return self.jars[key]
             jar, login = {}, account["login_url"]
             if login and account["username"]:
-                url, _, _, body, enc = await self.raw(login, account, jar=jar)
+                url, _, _, body, enc = await self.raw(login, account, jar=jar, until=until)
                 soup = BeautifulSoup(body, "lxml", from_encoding=enc)
                 pw = soup.find("input", type="password")
                 form = pw and pw.find_parent("form")
@@ -117,7 +146,7 @@ class Fetcher:
                     target = urljoin(url, form.get("action") or url)
                     if origin(target) == origin(login):
                         if (form.get("method") or "get").lower() == "post":
-                            await self.raw(target, account, "POST", data, jar)
+                            await self.raw(target, account, "POST", data, jar, until)
             self.jars[key] = jar
             return jar
 
@@ -132,12 +161,23 @@ class Fetcher:
         hit = self.cache.get(key)
         if hit and time.monotonic() - hit[0] < TTL:
             return hit[1]
+        # One download per page, shared by everyone who asks. It goes on when a caller gives up, so asking again is quick.
+        if key not in self.going:
+            job = self.going[key] = asyncio.create_task(self.load(url, account, key))
+            job.add_done_callback(lambda t: (self.going.pop(key, None), self.jobs.pop(key, None), t.cancelled() or t.exception()))
+        return await asyncio.shield(self.going[key])
+
+    def large(self, url, account=None):
+        """True while a large PDF is on its way, which the contract gives more time."""
+        return self.jobs.get(self.key(url.split("#")[0], account), {}).get("large", False)
+
+    async def load(self, url, account, key) -> Page:
         began = time.monotonic()
         try:
-            jar = None
+            jar, job, until = None, self.jobs.setdefault(key, {}), asyncio.get_running_loop().time() + FETCH_SECONDS
             if account and origin(url) == origin(account["login_url"] or url):
-                jar = await self.sign_in(account)
-            final, status, ctype, body, enc = await self.raw(url, account, jar=jar)
+                jar = await self.sign_in(account, until)
+            final, status, ctype, body, enc = await self.raw(url, account, jar=jar, until=until, job=job)
         except httpx.TimeoutException:
             raise EngineError("internal", "The page took too long to answer.")
         except httpx.HTTPError as e:
@@ -145,19 +185,18 @@ class Fetcher:
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
         page = await asyncio.to_thread(self.parse, final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
-        if page.signals.get("thin") and status < 400 and (left := min(8, 17 - (time.monotonic() - began))) > 2:
+        if page.signals.get("thin") and status < 400 and (left := min(8, 16 - (time.monotonic() - began))) > 2:
             self.interim[key] = page  # used if the caller runs out of time first
-            try:
-                page = await self.rendered(final, page, account, jar, left)
-            finally:
-                if not asyncio.current_task().cancelling():
-                    self.interim.pop(key, None)
+            page = await self.rendered(final, page, account, jar, left)
+            self.interim.pop(key, None)
         if status in (401, 407):
             page.warn("login_required", f"The site asked for a sign-in (HTTP {status}).")
         elif status >= 400:
             if len(page.text) < 1500:
                 raise EngineError("blocked" if status in (403, 429, 451) else "internal", f"The site refused the request (HTTP {status}).")
             page.warn("other", f"The site answered with HTTP {status}.")
+        if job.get("cut"):
+            page.warn("partial", "The site was too slow, so only the part that arrived in time was read.")
         if len(body) > MAX_BYTES:
             page.warn("partial", "The page is very large, so only the first part was read.")
         if status < 400:
@@ -175,7 +214,13 @@ class Fetcher:
                     cookies[k] = v
             cookies.update(jar or {})
         try:
-            final, html = await asyncio.wait_for(self.browser.render(url, cookies, seconds, AGENT), seconds + 1)
+            job = asyncio.ensure_future(self.browser.render(url, cookies, seconds, AGENT))
+            job.add_done_callback(lambda t: t.cancelled() or t.exception())
+            await asyncio.wait({job}, timeout=seconds + 1)
+            if not job.done():
+                job.cancel()  # not waited for: a tab that hangs can also hang while it closes
+                raise TimeoutError
+            final, html = job.result()
             await check_url(final)
             page = await asyncio.to_thread(parse_html, html, final)
         except Exception as e:
