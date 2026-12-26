@@ -810,6 +810,25 @@ def survey(page, query, scored, room=600, most=12):
     return join(sorted(picked, key=lambda p: order[p.slice_id.partition("~")[0]])) if len(picked) >= 6 else None
 
 
+HONOURS = r"\b(?:award|winner|recipient|laureate|nominee|finalist|inductee|honou?ree)s?\b"
+
+
+def roster(page, query, scored, most=11):
+    """Who or what is on a page that gives each winner a heading of its own: the opening words, then each heading with its first line."""
+    if not re.search(HONOURS, query, re.I) or not re.search(HONOURS, page.title, re.I):
+        return None
+    last = lambda s: SUFFIX.sub("", s.title.split(" > ")[-1])
+    seen = Counter(last(s) for s in page.slices if s.kind == "section" and s.tokens >= 20)
+    each = [s for s in page.slices if s.kind == "section" and s.tokens >= 20 and seen[last(s)] == 1 and len(last(s).split()) > 2 and last(s) not in page.title and weigh(s) == 1]
+    if len(each) < 4:
+        return None
+    start = next((s for _, s, _ in scored if s.kind == "section" and s not in each and s.tokens <= 200 and s.title.split(" > ")[-1] not in MINOR and page.slices.index(s) < page.slices.index(each[0])), None)
+    first = [next((n for n, u in enumerate(units(s)[1][:4]) if len(u.split()) > 2), None) for s in each]  # not the lone word "Abstract"
+    parts = [cut(s, n, n) for s, n in zip(each, first) if n is not None]
+    parts = ([start] if start else []) + [p for p in parts if p.tokens <= 90]
+    return join(parts[:most]) if len(parts) > 4 else None
+
+
 def introduced(page, query, s, row, p):
     """A row of facts with the page's own first words: "Born: 12 June 1806" does not say who was."""
     lead = asked_kinds(query) and opening(page)
@@ -828,6 +847,8 @@ def passages(page, query, scored, direct=False, most=2):
         return [tables(page, scored)]
     if wide and (all_of_them := survey(page, query, scored)):
         return [all_of_them]
+    if scored and not direct and (everyone := roster(page, query, scored)):
+        return [everyone]
     if scored and scored[0][1].kind == "section" and not direct:
         best = excerpt(scored, query, room_for(page) + 250 * wide, words(page.title), 6 * wide)
         whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= (.55 if s.tokens <= 350 else .8) * s.tokens), None)
