@@ -10,3 +10,4 @@ run-benchmark.sh
 .claude/
 *.log
 demo.html
+.team

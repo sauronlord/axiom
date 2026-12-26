@@ -11,8 +11,14 @@ ref=${ENGINE_REF:-engine-stable}  # a finished, committed version, so work in pr
 grep -q TEAM_NAME run-benchmark.sh || { echo 'run-benchmark.sh is an old version. Delete it and run this again.' >&2; exit 2; }
 
 if [[ -z "${RESUME:-}" ]]; then
-  read -rp 'Your name (public on the leaderboard): ' NAME
-  read -rp 'Team name (public on the leaderboard): ' TEAM_NAME
+  # .team can hold two lines, the names and the team, so they need not be typed. It is not committed.
+  if [[ -f .team ]]; then
+    { read -r NAME; read -r TEAM_NAME; } <.team || true
+    echo "Names: $NAME"; echo "Team: $TEAM_NAME"
+  else
+    read -rp 'Your name (public on the leaderboard): ' NAME
+    read -rp 'Team name (public on the leaderboard): ' TEAM_NAME
+  fi
   read -rp 'Contact email (private, for the organizers): ' EMAIL
   [[ -n "${NAME// }" && -n "${TEAM_NAME// }" && "$EMAIL" == ?*@?*.?* ]] || { echo 'A name, a team name and a valid email are needed. Nothing was sent.' >&2; exit 2; }
   read -rp 'This uses 1 of your 20 practice runs. Start? (yes/no): ' go
