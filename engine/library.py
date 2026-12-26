@@ -248,7 +248,7 @@ def written(day, around=0):
 def which_product(query, slugs):
     """The product a question names, written with a capital as names are: (its short name, how the question writes it)"""
     best = None
-    for m in re.finditer(r"\b[A-Z][\w.+#]*", query):
+    for m in re.finditer(r"\b(?:[a-z]{1,4})?[A-Z][\w.+#]*", query):  # "macOS" and "jQuery" too
         said = query[m.start():].split()
         for n in (3, 2, 1):
             text = re.sub(r"[,;:?!]|\.$|'s$", "", " ".join(said[:n]))

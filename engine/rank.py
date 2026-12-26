@@ -131,7 +131,7 @@ def asked_rows(s, query):
     spans = {}
     for n, u in enumerate(units(s)[1]):
         for c in u.strip("| ").split(" | ")[:3]:
-            c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{1,3}\)|\*", "", c)
+            c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{1,3}\)|\*|(?<=\w) \([^()\s]{1,12}\)$", "", c)  # "Length of day (hrs)" is asked for in any unit
             ws = words(c)
             if ws and re.search(r"[^\W\d_]|^\s*\d+\.\d+\s*$", c) and not DATE.search(c) and not PERIOD.fullmatch(c.strip()) and ws[-1] not in ("sheet", "statement", "table", "million") and set(name(c)) <= asked:
                 spans.setdefault(n, set()).update((i, i + len(ws)) for i in at.get(ws[0], []) if q[i:i + len(ws)] == ws)
@@ -346,7 +346,7 @@ def missing_names(page, query):
 
 
 def weigh(s):
-    return .5 if re.search(r"\b(?:rejected|alternatives considered|open issues|change ?log)\b", s.title, re.I) else .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
+    return .1 if re.fullmatch(r"(?:.* > )?(?:table of )?contents", SUFFIX.sub("", s.title), re.I) and s.content.count("\n-") > 3 else .5 if re.search(r"\b(?:rejected|alternatives considered|open issues|change ?log)\b", s.title, re.I) else .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
 
 
 EXHIBIT = re.compile(r"\b(?:incorporated (?:herein )?by reference|(?:plan|agreement|indenture|trust|by-?laws|certificate)\b.{0,200}\b(?:10|8)-[KQ]\b)|^\| \d{1,3}\.\d{1,3}\b.{0,8}\| [A-Z].{25,}", re.I)
@@ -369,6 +369,28 @@ def main_statements(page, query):
                     if sum(x in labels for x in lines) >= 5:
                         out.add(s.slice_id)
     return out
+
+
+PRINTED = re.compile(r"([^\W\d_][^|]{3,80}?)((?: [†‡*]?[-+−]?\d[\d,.]*(?:%|[MBKG])?\*?){3,})$")  # a row of a printed table that was read as a line of text: "Model A, large 37.1 60.0 39.4"
+
+
+def printed_row(u, asked):
+    """How many words the name of such a row has, when the question holds them all and one is a name with a number in it."""
+    m = PRINTED.fullmatch(u)
+    label = name(m[1]) if m else ()
+    return len(label) if len(label) > 1 and set(label) <= asked and any(CODE.match(w) for w in label) else 0
+
+
+LATEST = re.compile(r"\b(?:latest|newest|most recent|current)\b", re.I)
+SOME_YEAR = re.compile(r"(?<![\d,.\-–/])(?:19|20)\d\d(?![\d,.]\d|\d)")
+
+
+def editions(page, query):
+    """For the latest of something that comes out again and again: the newest year among a page's headings, when they name several. Otherwise None."""
+    if not LATEST.search(query) or SOME_YEAR.search(query):
+        return None
+    years = {int(y) for s in page.slices for y in SOME_YEAR.findall(s.title.split(" > ")[-1])}
+    return max(years) if len(years) > 2 else None
 
 
 def score_units(page, query):
@@ -420,7 +442,8 @@ def score_units(page, query):
         for s in page.slices:
             if s.kind == "table" and (years := set(re.findall(r"\b(?:19|20)\d\d\b", " ".join(units(s)[0] + units(s)[1][:2])))) and not years & ours:
                 other.add(s.slice_id)
-    asked_words = set(words(query))
+    newest = editions(page, query)
+    asked_words, asked_name = set(words(query)), set(name(query))
     called_so, judged = set(words(page.title)), bool(re.search(r"\bv\. ", query))
     headings = {tuple(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) for s in page.slices}
     # "status code 1009": the very thing asked about, unlike the number in a name ("Nova 500") or in the page's own title
@@ -441,6 +464,9 @@ def score_units(page, query):
             sc *= .5  # captions repeat the question's words without answering it
         k = about.about(s, i, u)
         sc *= k
+        printed = s.kind != "table" and printed_row(u, asked_name)
+        if printed:
+            sc *= (2 + min(3, printed)) * 1.3
         if s.kind == "table" and k > .3:  # a row whose own label is in the question, like a country or a year
             if hit := asked[s.slice_id]:
                 if i in hit:
@@ -462,9 +488,11 @@ def score_units(page, query):
             elif accounts and s.kind == "table" and i in asked[s.slice_id] and re.search(r"\b(?:balance sheets?|financial position|statements? of)\b", s.title + s.content[:250], re.I):
                 sc *= 2  # a line item is asked for as the main statement shows it, not as a note breaks it down
         if any(heads.values()):  # "GF" names a column, so only a table with that column can answer
-            sc *= (1.6 if not column or i not in asked[s.slice_id] else 5) if heads.get(s.slice_id) else .06 if found else .3
+            sc *= (1.6 if not column or i not in asked[s.slice_id] else 5) if heads.get(s.slice_id) else 1.6 if printed else .06 if found else .3
         if s.slice_id in other:
             sc *= .4
+        if newest and (years := SOME_YEAR.findall(s.title.split(" > ")[-1]) or SOME_YEAR.findall(u)):  # "2018 report" does not answer for the latest one
+            sc *= min(1.5, max(.3, 1.5 - .3 * (newest - max(map(int, years)))))
         if judged and CITES.match(u):
             sc *= .4  # points to another decision
         if priced and MONEY.search(u):
@@ -655,6 +683,43 @@ def version_lines(scored, query, picked, room=90, most=2):
     return out
 
 
+VERSUS = re.compile(r"(.+?)\s+(?:versus|vs\.?|v/s|compared (?:to|with)|as opposed to|rather than)\s+(.+)", re.I)
+BETWEEN = re.compile(r"\b(?:differences?|distinction|compar(?:e|ing|ison)|differs?)\b.*?\b(?:between|of)\s+(.+?)\s+(?:and|or|from|to)\s+(.+)", re.I)
+CHANGED = re.compile(r"\b(?:before|old|older|previous(?:ly)?|earlier|prior|formerly)\b.*\b(?:versus|vs|and|after|new|newer|now)\b", re.I)
+THEN = r"\b(?:previously|formerly|prior to|used to|no longer|in (?:earlier|older|previous) (?:versions|releases)|until|before)\b"
+NOW = r"\b(?:now|as of|since|starting (?:with|in|from)|beginning with|from (?:version )?[\d.]+ on\w*|instead|new)\b"
+
+
+def sides(query):
+    """The two things a question compares, as patterns to find each in a sentence, or None."""
+    if not (m := VERSUS.search(query) or BETWEEN.search(query)):
+        return None
+    a, b = ([w for w in re.findall(r"[^\W_]+(?:[.\-_/]+[^\W_]+)*", x.lower())] for x in m.groups())
+    if not a or not b:
+        return None
+    both = set(a) & set(b) - {"in", "of", "the", "a"}
+    spans = []
+    for side, near in ((a, -1), (b, 0)):
+        at = [i for i, w in enumerate(side) if w in both]
+        spans.append(side[at[0]:at[-1] + 1] if len(at) > 1 else side[near:][:1])  # "timestamp with time zone", or the word next to "versus"
+    if spans[0] == spans[1]:  # one thing at two times
+        return (re.compile(THEN, re.I), re.compile(NOW, re.I)) if CHANGED.search(query) else None
+    return tuple(re.compile(r"(?<![^\W_])" + r"[\W_]+".join(map(re.escape, x)) + r"(?![^\W_])", re.I) for x in spans)
+
+
+def other_side(scored, ranked, query, first):
+    """For a question about a difference: the stretch with the best sentence about each side, when the first stretch does not hold it."""
+    out, asked = [], set(words(query))
+    for this, that in (pair, pair[::-1]) if (pair := sides(query)) else ():
+        for only in (True, False):  # a sentence about this side alone says more about it than one that names both
+            line = next(((s, i) for sc, s, i in scored if s.kind == "section" and this.search(u := units(s)[1][i]) and not (only and that.search(u)) and len(set(words(u)) - asked) > 3 and sc >= .12 * scored[0][0]), None)
+            if line and (best := next((x for x in ranked if x[1] is line[0] and x[2] <= line[1] <= x[3]), None)):
+                if best is not first and best not in out:
+                    out.append(best)
+                break
+    return out
+
+
 def excerpt(scored, query, room=EXCERPT, known=(), many=0):
     """The best stretches of a page as one part, so that a reader who opens a single part still gets every fact."""
     ranked = stretches(scored, query)
@@ -670,12 +735,15 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
     if HOLDING.search(query) and (ruling := max(ranked, key=lambda x: x[0] * max(3 if RULES.search(u) else 1 if DECIDES.search(u) else 0 for u in units(x[1])[1][x[2]:x[3] + 1]))):
         room += 90
         order, sure = [order[0], ruling, *order[1:]], (first, ruling)  # what the court decided belongs in it, whatever words it uses
+    elif more := other_side(scored, ranked, query, first):
+        room += 90
+        order, sure = [first, *more, *(x for x in order[1:] if x not in more)], (first, *more)
     else:
         sure = (first,)
     asked, told, quoted = set(words(query)) - set(known), set(), set()
     while order:
         # After the first, a stretch counts for the words of the question that nothing picked so far has mentioned.
-        x = order.pop(0) if not picked or HOLDING.search(query) else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
+        x = order.pop(0) if not picked or HOLDING.search(query) or order[0] in sure else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
         told |= asked & said(x)
         _, s, a, b = x
         if len(picked) == many or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
@@ -766,6 +834,25 @@ def survey(page, query, scored, room=600, most=12):
     return join(sorted(picked, key=lambda p: order[p.slice_id.partition("~")[0]])) if len(picked) >= 6 else None
 
 
+HONOURS = r"\b(?:award|winner|recipient|laureate|nominee|finalist|inductee|honou?ree)s?\b"
+
+
+def roster(page, query, scored, most=11):
+    """Who or what is on a page that gives each winner a heading of its own: the opening words, then each heading with its first line."""
+    if not re.search(HONOURS, query, re.I) or not re.search(HONOURS, page.title, re.I):
+        return None
+    last = lambda s: SUFFIX.sub("", s.title.split(" > ")[-1])
+    seen = Counter(last(s) for s in page.slices if s.kind == "section" and s.tokens >= 20)
+    each = [s for s in page.slices if s.kind == "section" and s.tokens >= 20 and seen[last(s)] == 1 and len(last(s).split()) > 2 and last(s) not in page.title and weigh(s) == 1]
+    if len(each) < 4:
+        return None
+    start = next((s for _, s, _ in scored if s.kind == "section" and s not in each and s.tokens <= 200 and s.title.split(" > ")[-1] not in MINOR and page.slices.index(s) < page.slices.index(each[0])), None)
+    first = [next((n for n, u in enumerate(units(s)[1][:4]) if len(u.split()) > 2), None) for s in each]  # not the lone word "Abstract"
+    parts = [cut(s, n, n) for s, n in zip(each, first) if n is not None]
+    parts = ([start] if start else []) + [p for p in parts if p.tokens <= 90]
+    return join(parts[:most]) if len(parts) > 4 else None
+
+
 def introduced(page, query, s, row, p):
     """A row of facts with the page's own first words: "Born: 12 June 1806" does not say who was."""
     lead = asked_kinds(query) and opening(page)
@@ -784,6 +871,8 @@ def passages(page, query, scored, direct=False, most=2):
         return [tables(page, scored)]
     if wide and (all_of_them := survey(page, query, scored)):
         return [all_of_them]
+    if scored and not direct and (everyone := roster(page, query, scored)):
+        return [everyone]
     if scored and scored[0][1].kind == "section" and not direct:
         best = excerpt(scored, query, room_for(page) + 250 * wide, words(page.title), 6 * wide)
         whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= (.55 if s.tokens <= 350 else .8) * s.tokens), None)
@@ -824,7 +913,8 @@ def passages(page, query, scored, direct=False, most=2):
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
         if s.kind == "table" and not out and not direct and not ASKS_TABLE.search(query) and not asks_column(query) and p.tokens < STRETCH:
             # Not a question about a table, so what the text says about it belongs beside the row.
-            if (more := excerpt(scored, query, room_for(page))) and "~" in more.slice_id:
+            said = max((x for x, t, _ in scored if t.kind == "section"), default=0)
+            if said >= .3 * sc and (more := excerpt(scored, query, room_for(page) - p.tokens // 2)) and "~" in more.slice_id:
                 parts = more.slice_id.split("+")[:2]
                 p = join([p, *(get_slice(page, x) for x in parts)])
                 out.append(p)
@@ -911,6 +1001,18 @@ def best_line(page, query, s):
     """The row or sentence of this slice that fits the question best."""
     base, body = s.slice_id.partition("~")[0], set(units(s)[1])
     return next((u for _, t, i in rank_all(page, query)[1] if t.slice_id == base and (u := units(t)[1][i]) in body), "")
+
+
+def long_lines(page):
+    if "long_lines" not in page.__dict__:
+        page.__dict__["long_lines"] = {u for s in page.slices if s.kind == "section" for u in s.content.split("\n") if len(u) > 60}
+    return page.__dict__["long_lines"]
+
+
+def repeats(page, other):
+    """True for a page that says what the other says, word for word: a mirror, or the same manual for another version."""
+    a, b = long_lines(page), long_lines(other)
+    return len(a) > 5 and len(a & b) >= .6 * len(a)
 
 
 RANKED_LIST = re.compile(r"\b(?:top|best) \d+\b|\b\d+ (?:best|top)\b|\bcompared by experts\b", re.I)

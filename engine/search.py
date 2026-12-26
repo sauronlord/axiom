@@ -18,7 +18,7 @@ from .facts import VERSION, asked_kinds, asks_about_someone, key_lines, person, 
 from .library import OWNER, same_version, looked_up, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
-from .rank import asks_column, ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, units, words
+from .rank import asks_column, ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, missing_names, outline, repeats, subject_of, role_topic, role_words, trust, units, words
 from .safety import scrub
 from .works import issued, referenced, titled
 
@@ -432,6 +432,22 @@ async def gather(seconds, *jobs):
             t.cancel()
 
 
+def telling(out, query, most=6):
+    """The results without those that would only cost a reader more: a copy of a better one, or a page that never mentions what is asked about when a better one does."""
+    kept, named = [], False
+    for x in out[:most]:
+        p = x[1].get("page")
+        if p and p.slices:
+            if any(repeats(p, k[1]["page"]) for k in kept if k[1].get("page")) and not x[1].get("release"):
+                continue
+            lacks = bool(missing_names(p, query))
+            if lacks and named and not (x[1].get("original") or x[1].get("release") or x[1].get("own")):
+                continue
+            named = named or not lacks
+        kept.append(x)
+    return kept
+
+
 ASKED_AS = OrderedDict()  # which role a page was found for, so that opening it with the same question shows that role's part
 
 
@@ -499,7 +515,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
 
-    if not search_url and not role and RESEARCH.search(query) and not any(h.get("original") for h in hits) and left() > 5 and (paper := cited_paper(hits)):
+    if not search_url and not role and not newest and RESEARCH.search(query) and not any(h.get("original") for h in hits) and left() > 5 and (paper := cited_paper(hits)):
         first = next((h for h in hits if canon(h["url"]) == canon(paper)), {"url": paper, "title": "", "snippet": ""})
         if not first.get("page"):
             await read_all(fetcher, [first], account, min(6, left() - 2))
@@ -678,6 +694,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     # A caller reads the first few, so the best page by the organisation itself is among them.
     if (at := next((n for n, x in enumerate(out) if x[1].get("own") and x[1].get("page")), 0)) > 1:
         out.insert(1, out.pop(at))
+    if not search_url and not role and not (out and out[0][1].get("original") and out[0][1].get("date")):
+        out = await asyncio.to_thread(telling, out, query)
     out = out[:SITE_RESULTS if search_url else RESULTS]
 
     # The maker's list has the date, and the release's own page says what it is about: that page first, the list second.
@@ -708,7 +726,9 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             first = outline(p, query, 1)
             if first and re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]):
                 return 1
-        return 2 if h.get("original") and not h.get("cited") else len(out)
+        if (h.get("own") or maker(h["url"], query)) and (first := outline(p, query, 1)) and re.match(r"t\d+[^~+]*~", first[0]["slice_id"]):
+            return 2  # the body's own table has the row
+        return 2 if h.get("original") else len(out)
     if out:
         del out[await asyncio.to_thread(certain):]
 

@@ -32,8 +32,8 @@ from engine.prizes import load as load_prizes
 from engine.search import asked_as, find
 
 CONTRACT = "agent-search/1"
-OUTLINE = 5  # the contract allows 200, but every line costs the agent, and the best parts come first
-SURE = 3  # parts listed when the first one is the exact place
+OUTLINE = 3  # the contract allows 200, but every line costs the agent, and the best parts come first
+SURE = 2  # parts listed when the first one is the exact place
 
 
 def brief(slice_id):

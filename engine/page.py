@@ -454,6 +454,10 @@ def same_site(a, b):
     return a[-keep:] == b[-keep:]
 
 
+def words_of(text):
+    return set(re.findall(r"[a-z0-9.]+", text.lower()))
+
+
 def find_replacement(soup, page):
     """Only trust a banner: near the top, or a sentence about this page itself."""
     body = soup.body or soup
@@ -467,7 +471,8 @@ def find_replacement(soup, page):
             continue
         a = next((a for a in e.find_all("a", href=True) if not a["href"].startswith("#")), None)
         cls = " ".join(e.get("class") or [])
-        if not (m.start() == 0 or re.search(r"\bthis\b[^.;:]{0,40}$|\bthis (?:page|document|version|article|guide|policy|notice|release)\b[^.;:]*$|you are", t[:m.start()] + (m.group() if re.match(r"\W*(?:this|the|you are)\b", m.group(), re.I) else ""), re.I)
+        itself = words_of(t[:m.start()])
+        if not (m.start() == 0 or itself and itself <= words_of(page.title) | {"version", "edition", "release", "standard", "the"} and itself & words_of(page.title) or re.search(r"\bthis\b[^.;:]{0,40}$|\bthis (?:page|document|version|article|guide|policy|notice|release)\b[^.;:]*$|you are", t[:m.start()] + (m.group() if re.match(r"\W*(?:this|the|you are)\b", m.group(), re.I) else ""), re.I)
                 or re.search(r"banner|notice|alert|warning|status|supersed|archiv", cls, re.I)):
             continue
         page.warn("outdated", scrub("This page says: " + t)[0] or "This page says it is outdated.")
