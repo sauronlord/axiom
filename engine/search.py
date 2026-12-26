@@ -457,13 +457,21 @@ async def gather(seconds, *jobs):
             t.cancel()
 
 
+def on_the_day(url, when, day):
+    """True for a page published when a release came out, by its date or its address: /weblog/2023/apr/03/"""
+    if when and abs((dt.date.fromisoformat(when) - dt.date.fromisoformat(day)).days) <= 3:
+        return True
+    y, m, d = day.split("-")
+    return bool(re.search(rf"/{y}[/-](?:{m}|{int(m)}|{MONTH_NAMES[int(m) - 1][:3]}\w*)[/-](?:{d}|{int(d)})(?!\d)", url, re.I))
+
+
 def telling(out, query, most=6):
     """The results without those that would only cost a reader more: a copy of a better one, or a page that never mentions what is asked about when a better one does."""
     kept, named = [], False
     for x in out[:most]:
         p = x[1].get("page")
         if p and p.slices:
-            if any(repeats(p, k[1]["page"]) for k in kept if k[1].get("page")) and not x[1].get("release"):
+            if any(repeats(p, k[1]["page"]) for k in kept if k[1].get("page")):
                 continue
             lacks = bool(missing_names(p, query))
             if lacks and named and not (x[1].get("original") or x[1].get("release") or x[1].get("own")):
@@ -679,6 +687,12 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     digested = dict(zip(map(id, read), await asyncio.gather(*(getattr(fetcher, "aside", asyncio.to_thread)(digest, h["page"], work) for h in read))))
 
     today = dt.date.today()
+    announced = {}  # for each release the maker's page that says so on the day, else the first that names the day
+    for h in hits:
+        if h.get("release") and h.get("page") and written(h["release"][1], 1).search(h["page"].text[:200_000]):
+            r = h["release"]
+            if r not in announced or on_the_day(h["url"], h["when"], r[1]) > on_the_day(announced[r]["url"], announced[r]["when"], r[1]):
+                announced[r] = h
     out, told = [], set()
     for i, h in enumerate(hits):
         p, when = h.get("page"), h["when"]
@@ -707,7 +721,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             score -= .3  # the same page exists in its usual form
         why = []
         if not search_url:
-            if h.get("release") and p and h["release"] not in told and written(h["release"][1], 1).search(p.text[:200_000]):
+            if h.get("release") and announced.get(h["release"]) is h:
+                when = when or h["release"][1]  # it has no date of its own, but it names this day as that of the release
                 told.add(h["release"])
                 score += 3
                 why.append(f"The maker's own page for {h['release'][0]}.")
