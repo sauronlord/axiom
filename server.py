@@ -15,6 +15,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -145,6 +146,22 @@ async def within(seconds, job, large=lambda: False):
 
 def size(x):
     return len(json.dumps(x, ensure_ascii=False).encode())
+
+
+@app.middleware("http")
+async def only_here(req: Request, call_next):
+    """This server is for programs on this computer. A web page elsewhere may not call it, or show the demo in a frame, and so spend its searches."""
+    host = req.headers.get("host", "")
+    try:
+        ours = urlsplit("//" + host).hostname in ("127.0.0.1", "localhost", "::1")
+    except ValueError:
+        ours = False
+    if not ours or "origin" in req.headers and urlsplit(req.headers["origin"]).netloc != host or req.headers.get("sec-fetch-site") == "cross-site" and req.method != "GET":
+        return fail("blocked", "Only programs and pages on this computer may use this server.")
+    reply = await call_next(req)
+    reply.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    reply.headers["X-Frame-Options"] = "DENY"
+    return reply
 
 
 CALLS = os.environ.get("ENGINE_CALL_LOG")  # a file name turns on a private record of practice calls, for finding out what went wrong

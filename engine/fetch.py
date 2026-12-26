@@ -61,6 +61,11 @@ def origin(url):
     return u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80)
 
 
+def home_of(account, url):
+    """The one site that sign-in details are for: that of the sign-in page, else of the search they came with, else the page asked for."""
+    return origin(account["login_url"] or account.get("site") or url)
+
+
 class Fetcher:
     def __init__(self):
         from .browser import Browser
@@ -101,7 +106,7 @@ class Fetcher:
 
     async def receive(self, url, account, method, data, jar):
         """Yields (address, status, type, encoding, announced size) with each piece of the page."""
-        home = origin(account["login_url"] or url) if account else None
+        home = home_of(account, url) if account else None
         waited, gentle = 0, bool(re.search(r"\.(?:wikipedia|wikidata)\.org$", urlsplit(url).hostname or ""))  # refuses a caller who asks for many pages at once
         for _ in range(8):
             await check_url(url)
@@ -166,6 +171,8 @@ class Fetcher:
     @staticmethod
     def key(url, account):
         # Hashed so that no sign-in detail is kept as a readable cache key.
+        if account and url and account.get("site") and origin(url) == origin(account["site"]):
+            account = {k: v for k, v in account.items() if k != "site"}  # /inspect names no site, and finds the page /find has read
         return url, hashlib.sha256(json.dumps(account, sort_keys=True).encode()).hexdigest() if account else ""
 
     async def page(self, url, account=None) -> Page:
@@ -192,7 +199,7 @@ class Fetcher:
         began = time.monotonic()
         try:
             jar, job, until = None, self.jobs.setdefault(key, {}), asyncio.get_running_loop().time() + FETCH_SECONDS
-            if account and origin(url) == origin(account["login_url"] or url):
+            if account and origin(url) == home_of(account, url):
                 jar = await self.sign_in(account, until)
             final, status, ctype, body, enc = await self.raw(url, account, jar=jar, until=until, job=job)
         except httpx.TimeoutException:
@@ -225,7 +232,7 @@ class Fetcher:
 
     async def rendered(self, url, plain, account, jar, seconds):
         cookies = {}
-        if account and origin(url) == origin(account["login_url"] or url):
+        if account and origin(url) == home_of(account, url):
             for part in account["cookie"].split(";"):
                 k, eq, v = part.strip().partition("=")
                 if eq:

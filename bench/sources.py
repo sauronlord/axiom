@@ -4,7 +4,7 @@ Two kinds of question: one product asked about by three roles, and a named work 
 None of these come from the hackathon's practice tasks. Search replies are kept in a temp folder so reruns
 compare ranking, not search luck; delete it for a fresh run.
 """
-import asyncio, hashlib, json, os, pickle, re, sys, tempfile
+import asyncio, hashlib, json, os, pickle, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import engine.search as search
 from engine.fetch import Fetcher
@@ -22,7 +22,7 @@ HOLDOUT = [("Vercel Pro plan", "accountant", PRICE), ("Vercel Pro plan", "backen
            ("Strickland v. Washington 466 U.S. 668 deficient performance prejudice", None, r"(?=.*strickland|.*466)(?!.*wiki)(?=.*(case\.law|justia|cornell|courtlistener|oyez|loc\.gov|findlaw|casetext|supremecourt|casemine|vlex))"),
            ("RFC 8446 zero round trip time resumption replay", None, r"rfc-?8446|ietf"),
            ("\"Adam: A Method for Stochastic Optimization\" default learning rate", None, r"1412\.6980")]
-KEEP = os.path.join(tempfile.gettempdir(), "slice-search-replies")
+KEEP = os.path.expanduser("~/.cache/axiom-search")  # not the temporary folder, which a restart empties: searches cost credits
 
 
 def remember(provider):

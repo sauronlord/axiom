@@ -152,3 +152,13 @@ def test_the_name_of_the_signed_in_account_is_left_out():
     q = page("<h1>Help</h1><p>If you are signed in as an administrator you can add users.</p>")
     assert "signed in as an administrator" in text(q)
     assert "logged in as root." in text(page("<h1>Setup</h1><p>Run the installer while logged in as root.</p>"))
+
+
+def test_a_very_long_table_is_read_quickly():
+    import time
+    from bs4 import BeautifulSoup
+    from engine.page import table_md
+    rows = "".join(f"<tr><td>{i}</td><td>a</td><td>b</td><td>c</td></tr>" for i in range(6000))
+    began = time.monotonic()
+    out = table_md(BeautifulSoup(f"<table>{rows}</table>", "lxml").table)
+    assert out.count("\n") >= 5999 and time.monotonic() - began < 4

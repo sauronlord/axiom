@@ -267,7 +267,7 @@ LANGUAGES = set("aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br 
                 "ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my "
                 "na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty "
                 "ug uk ur uz ve vi vo wa wo xh yi yo za zh zu".split())  # ISO 639-1, without English
-TRANSLATED = set("ar bg bn ca cs da de el es et fa fi fr he hi hr hu ja ko lt lv nb nl pl pt ro ru sk sl sv th tr uk ur vi zh".split())  # seldom the name of a folder for anything else
+TRANSLATED = set("ar bg bn cs da de el es et fa fi fr he hi hr hu ja ko lt lv nb nl pl pt ro ru sk sl sv th tr ur vi zh".split())  # seldom the name of a folder for anything else
 COUNTRIES = {"cn", "jp", "mx"}  # sites that name a translation after the country
 
 
@@ -277,7 +277,7 @@ def foreign(url):
     u = urlsplit(url)
     for n, folder in enumerate(x.lower() for x in u.path.split("/") if x):
         code, _, region = folder.replace("_", "-").partition("-")
-        if len(code) == 2 and (code in LANGUAGES and re.fullmatch(r"[a-z]{2}|[a-z]{4}|419", region) or not region and (code in TRANSLATED or n == 0 and (code in LANGUAGES - {"ai", "io", "ml", "ug", "sg", "my", "os", "is", "to", "no", "so", "or", "as"} or code in COUNTRIES))):
+        if len(code) == 2 and (code in LANGUAGES and re.fullmatch(r"[a-z]{2}|[a-z]{4}|419", region) or not region and (code in TRANSLATED or n == 0 and (code in LANGUAGES - {"ai", "io", "ml", "ug", "sg", "my", "os", "is", "to", "no", "so", "or", "as", "uk", "ca"} or code in COUNTRIES))):
             return True
     return bool(re.search(r"(?:^|&)(?:hl|lang|locale)=(?!en)[a-z]{2}", u.query, re.I))
 
@@ -422,6 +422,8 @@ def asked_as(url, query):
 
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
     began, newest = time.monotonic(), False
+    if account and not account["login_url"]:  # a cookie says nothing about where it belongs, and no other site may see it
+        account = {**account, "site": search_url} if search_url else None
     left = lambda: max(.5, 15.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)

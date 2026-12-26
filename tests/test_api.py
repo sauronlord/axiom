@@ -89,7 +89,7 @@ def site():
 def api(monkeypatch):
     monkeypatch.setenv("ENGINE_ALLOW_PRIVATE", "1")
     from server import app
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         yield lambda path, **b: c.post(path, json={**C, **b}).json()
 
 
@@ -252,7 +252,7 @@ def test_exact_sentence_through_the_api(api, site):
 def test_demo_page_compares_whole_page_with_our_slice(api, site):
     from fastapi.testclient import TestClient
     from server import app
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         assert "text/html" in c.get("/demo").headers["content-type"]
         d = c.post("/demo/compare", json={"url": site + "/long", "query": "upload limit per minute"}).json()
     assert "137 per minute" in d["slice"]["content"] and d["full_tokens"] > 5 * d["slice_tokens"]
@@ -266,7 +266,7 @@ def test_demo_files_are_served_from_this_machine_only(api):
     import re
     from fastapi.testclient import TestClient
     from server import app
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         page = c.get("/demo").text
         files = set(re.findall(r'(?:href|src)="(/demo/assets/[^"]+)"', page))
         assert len(files) >= 4 and all(c.get(f).status_code == 200 for f in files)
@@ -279,7 +279,7 @@ def test_demo_files_are_served_from_this_machine_only(api):
 def test_demo_says_when_the_page_has_no_answer(api, site):
     from fastapi.testclient import TestClient
     from server import app
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         ask = lambda q: c.post("/demo/compare", json={"url": site + "/long", "query": q}).json()
         assert ask("zebra quagga")["found"] is False and ask("upload limit")["found"] is True
 
@@ -323,7 +323,7 @@ def web(monkeypatch, site, *paths):
 def asked(query):
     import json
     from server import app
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         lines = [json.loads(l) for l in c.post("/demo/ask", json={"query": query}).text.splitlines()]
     return [l["step"] for l in lines[:-1]], lines[-1]["done"]
 
@@ -358,7 +358,7 @@ def test_search_limit_is_reported_and_the_key_is_not(api, site, monkeypatch):
 
 def test_a_picked_source_opens_at_its_own_line(api, site):
     from server import app
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         d = c.post("/demo/compare", json={"url": site + "/long", "query": "background", "slice_id": "nope", "line": "x"}).json()
         assert d["slice"]["line"]
         first = c.post("/demo/compare", json={"url": site + "/long", "query": "upload rate limits"}).json()["slice"]
@@ -489,3 +489,40 @@ def test_a_search_provider_that_hangs_does_not_cost_the_answer(api, monkeypatch)
     began = time.monotonic()
     r = api("/find", query="harbor ferry timetable", role=None, freshness=None)
     assert [x["title"] for x in r["results"]] == ["Harbor ferry timetable"] and time.monotonic() - began < 8
+
+
+def test_a_cookie_goes_only_to_the_site_it_was_given_for(api, site, monkeypatch):
+    import engine.search as search
+    other = site.replace("127.0.0.1", "localhost")
+    acc = {"username": "", "password": "", "login_url": "", "cookie": "mine=1"}
+
+    async def mixed(fetcher, search_url, q, account):
+        return [{"url": other + "/new", "title": "", "snippet": ""}, {"url": site + "/price", "title": "", "snippet": ""}]
+    monkeypatch.setattr(search, "site_search", mixed)
+    H.seen.clear()
+    api("/find", query="acme plan upload limit", source={"search_url": site + "/search"}, account=acc)
+    got = {(h.split(":")[0], p): c for h, p, c in H.seen}
+    assert got["127.0.0.1", "/price"] == "mine=1" and got["localhost", "/new"] is None
+
+
+def test_a_cookie_without_a_site_is_not_sent_by_a_web_search(api, site, monkeypatch):
+    import engine.search as search
+
+    async def web(client, query, days, tell=None):
+        return [{"url": site + "/price", "title": "Acme plan", "snippet": "Acme plan costs", "date": None}]
+    monkeypatch.setattr(search, "web_search", web)
+    H.seen.clear()
+    api("/find", query="acme plan price", account={"username": "", "password": "", "login_url": "", "cookie": "mine=1"})
+    assert "/price" in {p for _, p, _ in H.seen} and all(c is None for _, _, c in H.seen)
+
+
+def test_other_websites_can_not_use_this_server(api):
+    from server import app
+    with TestClient(app, base_url="http://127.0.0.1:8899") as c:
+        send = lambda **h: c.post("/inspect", json={**C, "url": "http://127.0.0.1:1/x", "query": "q"}, headers=h)
+        assert send(origin="https://evil.example").status_code == 403 and send(origin="null").status_code == 403
+        assert send(host="evil.example").status_code == 403
+        assert send().json()["error"]["message"] != send(origin="https://evil.example").json()["error"]["message"]  # programs send no origin
+        assert send(origin="http://127.0.0.1:8899").status_code != 403
+        page = c.get("/demo")
+        assert page.status_code == 200 and page.headers["x-frame-options"] == "DENY" and "frame-ancestors 'none'" in page.headers["content-security-policy"]

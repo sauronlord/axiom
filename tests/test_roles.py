@@ -60,3 +60,9 @@ def test_a_two_letter_folder_is_a_language_only_when_it_can_be_one():
         assert not search.foreign(BASE + path), path
     for path in ("es/pricing", "ja/docs/x", "docs/fr/limits", "docs/pt-br/limits", "zh_cn/run", "docs/zh-hans/x", "it/pricing", "id/docs", "es-419/x", "docs?hl=de"):
         assert search.foreign(BASE + path), path
+
+
+def test_a_country_folder_is_not_a_language():
+    from engine.search import foreign
+    assert not any(foreign(f"https://x.example{p}") for p in ("/uk/pricing/", "/ca/pricing", "/lambda/latest/dg/limits.html", "/us/plans", "/docs/ai/x", "/db/limits"))
+    assert all(foreign(f"https://x.example{p}") for p in ("/uk-ua/pricing", "/de/pricing", "/docs/pt-br/limits", "/zh_cn/x"))

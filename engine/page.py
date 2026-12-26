@@ -247,7 +247,7 @@ def tidy(grid):
 
 
 def table_md(t):
-    grid, spans, wide = [], {}, 0
+    grid, spans, far, wide = [], {}, {}, 0  # far: the last column that a cell reaches in each row
     for r, tr in enumerate(x for x in t.find_all("tr") if x.find_parent("table") is t):
         row, c = [], 0
         cells = iter(tr.find_all(["td", "th"], recursive=False))
@@ -257,7 +257,7 @@ def table_md(t):
                 continue
             cell = next(cells, None)
             if cell is None:
-                if any(k[0] == r and k[1] > c for k in spans):
+                if far.get(r, -1) > c:
                     row.append(""); c += 1
                     continue
                 break
@@ -269,6 +269,7 @@ def table_md(t):
             for dr in range(n("rowspan")):
                 for dc in range(n("colspan")):
                     spans[r + dr, c + dc] = val
+                far[r + dr] = max(far.get(r + dr, -1), c + dc)
         grid.append(row)
     grid = [g for g in grid if any(g)]
     if not grid:

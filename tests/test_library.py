@@ -76,7 +76,7 @@ def test_the_call_record_never_holds_sign_in_details(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     log = tmp_path / "calls.log"
     monkeypatch.setattr(server, "CALLS", str(log))
-    with TestClient(server.app) as c:
+    with TestClient(server.app, base_url="http://127.0.0.1") as c:
         c.post("/inspect", json={"contract": "agent-search/1", "url": "http://127.0.0.1:1/x", "query": "q", "account": {"username": "u", "password": "hush"}})
     assert "/inspect" in log.read_text() and "hush" not in log.read_text()
 
