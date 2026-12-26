@@ -88,7 +88,7 @@ async def main():
         except Exception as e: print("SKIP", q, repr(e)); continue
         o = rank.outline(p, q, 40)[0]; s = rank.get_slice(p, o["slice_id"]); quoted = "~" in o["slice_id"]
         gone = getattr(rank, "missing_names", lambda *a: [])(p, q)
-        said = o["title"] if quoted else s.content
+        said = o["title"] + " " + s.content if quoted else s.content
         good = bool(gone) and not quoted if want is None else not gone and bool(re.search(want, said, re.S))
         n += 1; ok += good
         print("OK  " if good else "MISS", q, "" if good else f"\n       missing={gone} {o['title'][:200]!r}")

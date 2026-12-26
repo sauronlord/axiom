@@ -127,3 +127,15 @@ def test_the_makers_site_and_a_search_within_it():
     from engine.search import one_site
     p = {"links": {"releasePolicy": "https://github.com/zed/zed"}, "releases": [{"latest": {"link": "https://www.zed.dev/releases/3"}}]}
     assert makers_site(p) == "zed.dev" and one_site("Zed 3 released site:zed.dev") == ("Zed 3 released", "zed.dev") and one_site("what is site:x") == ("what is site:x", None)
+
+
+def test_a_see_through_background_hides_nothing():
+    p = parse_html('<p style="background-color:rgba(0,0,0,0);color:rgba(0,0,0,1)">Goodwill was 512 million.</p><p style="color:rgba(9,9,9,0)">Ghost words here.</p><p style="color:rgb(0,0,0);background:rgb(0,0,0)">Black on black.</p>', "https://x.org/g")
+    assert "512 million" in p.text and "Ghost" not in p.text and "Black" not in p.text
+
+
+def test_the_list_of_exhibits_does_not_answer_a_question_about_the_accounts():
+    row = lambda *c: "<tr>" + "".join(f"<td>{x}</td>" for x in c) + "</tr>"
+    ex = "".join(row(f"10.{i}", f"Acme Corporation 20{i:02d} Deferral Plan for Outside Directors, effective December 31, 2022", "10-K", "2022") for i in range(8, 20))
+    p = parse_html(f"<title>acme-2022</title><table>{ex}</table><table>{row('', 'Dec 31, 2022', 'Dec 25, 2021')}{''.join(row(f'Line {i} of the statement', i, i + 1) for i in range(12))}{row('Total current assets', '50,777', '58,333')}</table>", "https://x.org/i")
+    assert "50,777" in get_slice(p, outline(p, "From Acme Corporation's FY2022 Form 10-K, what were total current assets as of December 31, 2022?", 10)[0]["slice_id"]).content

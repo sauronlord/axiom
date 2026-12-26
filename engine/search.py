@@ -264,10 +264,11 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
     if not tasks:
         return
     began = time.monotonic()
-    main = [t for t, h in tasks.items() if h.get("original")]
+    top = max((h.get("reference") or 0 for h in hits), default=0)
+    main = [t for t, h in tasks.items() if h.get("original") or top and h.get("reference") == top]
     if main:  # the document asked for matters most, so the rest get only a little longer
         await asyncio.wait(main, timeout=seconds)
-    done, late = await asyncio.wait(tasks, timeout=min(1.5, max(0, seconds - (time.monotonic() - began))) if main else seconds)
+    done, late = await asyncio.wait(tasks, timeout=min(1.5 if any(h.get("original") for h in hits) else 4, max(0, seconds - (time.monotonic() - began))) if main else seconds)
     for t in late:
         t.cancel()
     await asyncio.gather(*late, return_exceptions=True)

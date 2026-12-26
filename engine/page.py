@@ -135,6 +135,14 @@ def _css(s):
     return out
 
 
+CLEAR = re.compile(r"(?:rgb|hsl)a?\([^)]*[,/]\s*0*(?:\.0+)?%?\s*\)")  # fully see-through
+
+
+def _clear(v):
+    m = CLEAR.fullmatch(v)
+    return v == "transparent" or bool(m) and ("/" in v or v.count(",") == 3)
+
+
 def _colour(v):
     v = NAMED.get(v, v)
     m = re.fullmatch(r"#?([0-9a-f]{3}|[0-9a-f]{6})", v)
@@ -148,14 +156,14 @@ def _colour(v):
 def hides(st):
     """'soft' for ways normal pages fold content, 'hard' for ways that only deceive."""
     num = lambda k: (lambda m: float(m.group()) if m else None)(re.match(r"-?[\d.]+", st.get(k, "")))
-    if num("font-size") == 0 or num("opacity") == 0 or st.get("color") == "transparent":
+    if num("font-size") == 0 or num("opacity") == 0 or _clear(st.get("color", "")):
         return "hard"
     if any((num(k) or 0) <= -500 for k in ("left", "top", "right", "text-indent", "margin-left", "margin-top")):
         return "hard"
     if st.get("overflow") == "hidden" and any(num(k) is not None and num(k) <= 1 for k in ("height", "width", "max-height")):
         return "hard"
-    fg, bg = _colour(st.get("color", "")), _colour(st.get("background-color") or st.get("background", ""))
-    if fg and fg == bg:
+    fg, bg = _colour(st.get("color", "")), _colour(back := st.get("background-color") or st.get("background", ""))
+    if fg and fg == bg and not _clear(back):  # a see-through background hides nothing
         return "hard"
     if st.get("display") == "none" or st.get("visibility") in ("hidden", "collapse"):
         return "soft"
@@ -265,7 +273,7 @@ def table_md(t):
     grid = [g for g in grid if any(g)]
     if not grid:
         return ""
-    if wide > len(grid):  # nearly every row spans columns, as in company filings
+    if wide > len(grid) or any(c.strip() in ("$", ")") for g in grid for c in g):  # nearly every row spans columns, as in company filings
         grid = tidy(grid)
     w = max(map(len, grid))
     lines = ["| " + " | ".join(g + [""] * (w - len(g))) + " |" for g in grid]

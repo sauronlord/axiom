@@ -32,7 +32,7 @@ KINDS = {
         ("In the 2010 FIFA World Cup final standings table, what number is in Spain's Goals Against (GA) column? Use the full tournament, not only the group stage.", [r"Spain[^\n]*\| 8 \| 2 \|"], WIKI),
         ("In the 2011 Canadian census table for population by province and territory, what was Alberta's population?", [r"Alberta[^\n]*3,645,257"], WIKI),
         ("Use the state rankings table in the 2000 United States census. What resident population does it give for Ohio at the 2000 census?", [r"Ohio[^\n]*11,353,140"], WIKI),
-        ("Using the overall Sochi 2014 Winter Olympics medal table, give the silver and bronze medal counts for Norway and for Canada.", [r"Norway[^\n]*\| 5 \|", r"Canada[^\n]*\| 10 \|"], WIKI),
+        ("Using the overall Sochi 2014 Winter Olympics medal table, give the silver and bronze medal counts for Norway and for Canada.", [r"Norway[^\n]*\| 6 \| 10 \|", r"Canada[^\n]*\| 10 \|"], WIKI),
         ("How many Test centuries are listed for Rahul Dravid in the table of players with the most Test hundreds?", [r"Dravid[^\n]*36"], r"."),
     ],
     "version": [

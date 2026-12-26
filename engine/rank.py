@@ -87,6 +87,9 @@ def bm25(query, docs):
 ASKS_TABLE = re.compile(r"\b(?:tables?|rows?|columns?|standings|balance sheets?|statements? of|10-?[KQ]|medals?|census|line item)\b", re.I)
 
 
+PERIOD = re.compile(r"(?:as of |at |year ended )?(?:january|february|march|april|may|june|july|august|september|october|november|december)(?: \d{1,2})?[,:]*|(?:form )?(?:10|20|8)-?[kqf]", re.I)  # a period or a form, not a line of the accounts
+
+
 def asked_rows(s, query):
     """Rows whose own label stands in the question, such as "Total current assets": {row number: words in the label}"""
     if s.kind != "table":
@@ -99,7 +102,7 @@ def asked_rows(s, query):
         for c in u.strip("| ").split(" | ")[:3]:
             c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{2,3}\)|\*", "", c)
             ws = words(c)
-            if ws and re.search(r"[^\W\d_]|^\s*\d+\.\d+\s*$", c) and not DATE.search(c) and ws[-1] not in ("sheet", "statement", "table", "million") and set(name(c)) <= asked:
+            if ws and re.search(r"[^\W\d_]|^\s*\d+\.\d+\s*$", c) and not DATE.search(c) and not PERIOD.fullmatch(c.strip()) and ws[-1] not in ("sheet", "statement", "table", "million") and set(name(c)) <= asked:
                 spans.setdefault(n, set()).update((i, i + len(ws)) for i in at.get(ws[0], []) if q[i:i + len(ws)] == ws)
     # A word many rows share, such as the status "end-of-life", does not pick out a row.
     count = {}
@@ -314,6 +317,7 @@ def weigh(s):
     return .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
 
 
+EXHIBIT = re.compile(r"\b(?:incorporated (?:herein )?by reference|(?:plan|agreement|indenture|trust|by-?laws|certificate)\b.{0,200}\b(?:10|8)-[KQ]\b)|^\| \d{1,3}\.\d{1,3}\b.{0,8}\| [A-Z].{25,}", re.I)
 RELEASED = re.compile(r"\brelease date\b|\bfinal\b|\bannounc|\breleased?\b|\bstable\b|\bpublished\b", re.I)
 
 
@@ -329,7 +333,7 @@ def release_line(page, query):
         head = len(main & set(words(s.title))) >= .5 * max(1, len(set(words(s.title))))
         for i, u in enumerate(units(s)[1]):
             m = DATE.search(u)
-            if not m or len(u) > 900 or not RELEASED.search(u) and str(parse_date(m.group())) != page.date or re.search(r"\b(?:rc|alpha|beta|candidate|superseded|end[- ]of[- ]life)\b", u, re.I):
+            if not m or len(u) > 900 or not RELEASED.search(u) and str(parse_date(m.group())) != page.date and not (head and len(u) < 90) or re.search(r"\b(?:rc|alpha|beta|candidate|superseded|end[- ]of[- ]life)\b", u, re.I):
                 continue
             day = str(parse_date(m.group()) or "")
             if limit and day > limit:
@@ -384,6 +388,8 @@ def score_units(page, query):
                 labels = [set(words(c)) for c in u.strip("| ").split(" | ")[:3]]
                 if any(c and c <= qs for c in labels):
                     sc *= 2
+        if accounts and EXHIBIT.search(u):
+            sc *= .1  # the list of attached papers shares many words with a question about the accounts
         if tabular:
             sc *= 1.5 if s.kind == "table" else .7
             if s.kind == "table" and s.slice_id in called:
