@@ -6,3 +6,7 @@ __pycache__/
 .DS_Store
 run-benchmark.sh
 .practice/
+.env.*
+.claude/
+*.log
+demo.html

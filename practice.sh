@@ -30,8 +30,10 @@ fi
 if [[ -f .env ]]; then ln -sf "$root/.env" .practice/.env; fi
 echo "Engine version: $(git -C .practice log -1 --format='%h %s')"
 
+name=$(sed -n 's/^export const NAME = "\(.*\)";.*/\1/p' "$root/web/dom.js")  # rename.sh changes it
+[[ -n "$name" ]] || { echo 'No name was found in web/dom.js. Nothing was sent.' >&2; exit 2; }
 # Its own port, so the demo on 8787 can stay open.
-export PORT="${PORT:-8795}" ENGINE_NAME="${ENGINE_NAME:-Slice}" MODE=practice
+export PORT="${PORT:-8795}" ENGINE_NAME="${ENGINE_NAME:-$name}" MODE=practice
 printf -v ENGINE_CMD '%q server.py --port %q' "$root/.venv/bin/python" "$PORT"
 export ENGINE_CMD
 cd .practice

@@ -1,6 +1,6 @@
 {
  "date": "2026-12-26",
- "commit": "68c15b5",
+ "commit": "1145ffd",
  "results": [
   {
    "question": "ResNet-152 single-model top-5 error on ImageNet validation",
@@ -67,13 +67,13 @@
    "title": "List of metro systems - Wikipedia",
    "url": "https://en.wikipedia.org/wiki/List_of_metro_systems",
    "date": "2026-12-26",
-   "full_tokens": 42662,
+   "full_tokens": 42738,
    "slice": {
     "slice_id": "t17-list-of-metro-systems-list-table~55",
     "title": "List of metro systems > List (table)",
     "kind": "table",
-    "content": "| Name | City | Country | Service opened | Last expanded | Stations | System length | Annual ridership (millions) |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| Shenzhen Metro | Shenzhen | China | 2004 | 2026 [ 136 ] | 339 [ Nb 31 ] | 642.02 km (398.93 mi) | 3,285.1 (2025) [ R 19 ] |",
-    "line": "| Shenzhen Metro | Shenzhen | China | 2004 | 2026 [ 136 ] | 339 [ Nb 31 ] | 642.02 km (398.93 mi) | 3,285.1 (2025) [ R 19 ] |"
+    "content": "| Name | City | Country | Service opened | Last expanded | Stations | System length | Annual ridership (millions) |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| Shenzhen Metro | Shenzhen | China | 2004 | 2026 [ 135 ] | 339 [ Nb 31 ] | 642.02 km (398.93 mi) | 3,285.1 (2025) [ R 19 ] |",
+    "line": "| Shenzhen Metro | Shenzhen | China | 2004 | 2026 [ 135 ] | 339 [ Nb 31 ] | 642.02 km (398.93 mi) | 3,285.1 (2025) [ R 19 ] |"
    },
    "slice_tokens": 73,
    "outline_tokens": 1519
