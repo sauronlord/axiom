@@ -109,6 +109,9 @@ async def play(part, groups, verbose, live):
                 wrong = [f"no {x[:40]}" for x in t[1] if not any(re.search(x, y) for _, y in text)]
                 if not wrong and t[2] != "." and not any(re.search(t[2], u, re.I) for u, y in text if any(re.search(x, y) for x in t[1])):
                     wrong.append("weak source")
+                for x, site in extra.get("own", ()):  # the page of the body itself has to state this one
+                    if not any(re.search(site, u, re.I) and re.search(x, y) for u, y in text):
+                        wrong.append(f"no {x[:20]} from {site[:30]}")
                 for x in extra.get("never", ()):
                     if any(re.search(x, y) for _, y in text):
                         wrong.append(f"shows {x[:40]}")

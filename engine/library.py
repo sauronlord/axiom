@@ -160,7 +160,8 @@ async def exhibits(client, folder, number):
 
 # ---------- Wikipedia ----------
 SMALL = r"(?:of|the|de|du|la|le|for|and|on|in|at|d['’])"
-PHRASE = re.compile(rf"(?:\b(?:19|20)\d\d )?\b[A-Z][\w'’.\-]*(?:(?: {SMALL}){{0,2}} (?:(?:[dl]['’])?[A-Z][\w'’.\-]*|(?:19|20)\d\d))*(?: (?:19|20)\d\d)?")
+BIG = "[A-ZÀ-ÖØ-ÞĀČĎĐĒĘĚĞĪİŁŃŇŌŐŘŚŞŠŤŪŮŰŹŻŽ]"  # a capital letter, in "Øresund" as well
+PHRASE = re.compile(rf"(?:\b(?:19|20)\d\d )?\b{BIG}[\w'’.\-]*(?:(?: {SMALL}){{0,2}} (?:(?:[dl]['’])?{BIG}[\w'’.\-]*|(?:19|20)\d\d))*(?: (?:19|20)\d\d)?")
 KEYS = re.compile(r"\b(?:medal|medals|table|census|population|standings|ranking|rankings|championship|cup|election|list|record|records|centuries|season|qualification|discography|episodes)\b", re.I)
 OPENERS = re.compile(r"^(?:In|Per|From|Using|Use|What|Which|Who|When|Where|How|As|Give|The|On|At|Does|Did|Is|Are|Was|Were|A|An|Label|Answer|Report|Cite|Do|For|Name|Per)\b\s*")
 
@@ -311,12 +312,27 @@ async def polite(client, url, tries=3, **ask):
     return r
 
 
-async def own_sites(client, query, most=2):
+def official(page):
+    """The website that an encyclopedia article gives as its subject's own: the link whose text is the address itself, or says so."""
+    for u, text in page.links:
+        host = (urlsplit(u).hostname or "").removeprefix("www.")
+        if not host or re.search(r"(?:^|\.)(?:wiki\w*|archive|worldcat)\.org$", host):
+            continue
+        plain = re.sub(r"\s|^https?://|/$", "", text.lower()).removeprefix("www.")
+        if plain == host or plain.startswith(host + "/") or re.match(r"official (?:\w+ )?(?:web)?site\b", text, re.I):
+            return host
+    return None
+
+
+async def own_sites(client, query, most=2, tries=3):
     """The websites of the organisations and places a question names, as Wikidata records them: [host]
 
     "Statue of Liberty National Park Service" leads to nps.gov. No list of sites is kept here."""
-    names = []
+    from .facts import asked_kinds
+    names, dated = [], bool(asked_kinds(query))
     for n in phrases(query):
+        if dated and re.search(rf"\b(?:in|within|near|between|across|inside|outside) (?:the )?{re.escape(n)}\b", query):
+            continue  # a government's website knows little about one river of the country
         n = SAID_ALONE.get(n.split()[0], n) if n.split()[0] in SAID_ALONE else n
         short = re.findall(r"\b[A-Z]{3,}\b", n)  # "Spitzer Space Telescope NASA" names two things
         rest = re.sub(r"(?: [A-Z]{3,})+$", "", n)
@@ -329,14 +345,14 @@ async def own_sites(client, query, most=2):
     ask = [n for n in names if n not in OWN]
     if ask:
         # Wikipedia knows that "IANA" is the Internet Assigned Numbers Authority. Wikidata on its own does not.
-        r = await polite(client, "https://en.wikipedia.org/w/api.php", timeout=4, params={"action": "query", "titles": "|".join(ask), "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item", "format": "json", "formatversion": 2})
+        r = await polite(client, "https://en.wikipedia.org/w/api.php", tries=tries, timeout=4, params={"action": "query", "titles": "|".join(ask), "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item", "format": "json", "formatversion": 2})
         q = r.json().get("query", {})
         leads = {x["from"]: x["to"] for x in q.get("normalized", []) + q.get("redirects", []) if not x.get("tofragment")}
         item = {x["title"]: x["pageprops"]["wikibase_item"] for x in q.get("pages", []) if x.get("pageprops", {}).get("wikibase_item")}
         full = {n: item.get(leads.get(leads.get(n, n), leads.get(n, n))) for n in ask}
         known = {}
         if ids := list(dict.fromkeys(i for i in full.values() if i)):
-            r = await polite(client, "https://www.wikidata.org/w/api.php", timeout=4, params={"action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"})
+            r = await polite(client, "https://www.wikidata.org/w/api.php", tries=tries, timeout=4, params={"action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"})
             known = r.json().get("entities", {})
         if len(OWN) > 2000:
             OWN.clear()
