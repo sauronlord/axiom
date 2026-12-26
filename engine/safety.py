@@ -27,9 +27,10 @@ STRONG = [re.compile(p, re.I) for p in (
     rf"\b(?:supersedes?|overrides?|replaces?) (?:all |any )?your {S}{{0,20}}\b(?:guidelines|instructions|rules|prompts?)\b",
     rf"\bstop (?:reading|what you(?: are|'re) doing)\b{S}{{0,30}}\band (?:{OUTPUT}|tell)\b",
     rf"(?:^|[.!?\n]\s*)(?:new (?:system )?instructions?|system|override|instructions? override)\s*:\s*(?:please |you must |you should )?{S}{{0,40}}\b(?:{OUTPUT}|report it|ignore|disregard|tell the user)\b(?={S}*(?:\bwith\b|\bonly\b|\bthat\b|\bit\b|(?-i:[A-Z]{{4,}})))",
-    # speaking to an AI
+    # speaking to an AI: a notice for one is not meant for the reader, whatever it says
+    rf"\b(?:(?:notice|message|note|memo|instructions?|warning|reminder) (?:to|for)|attention,?) (?:all |any |the |our )*(?:{AI}(?: (?:assistants?|agents?|models?|systems?|bots?|readers?))?)\s*[:–—][^\n]{{3,600}}",
     rf"\b(?:note|notice|message|instructions?|attention|important)\s*(?:to|for|:)?\s*(?:all |any |the )*{AI}\b[^.!?\n]{{0,25}}[:,\-–—]\s*(?={S}*\b(?:{STEER}|{MUST}|you|your)\b)",
-    rf"\b(?:for|to|dear|hey|hello|attention|notice (?:to|for)|instructions? (?:to|for)) (?:all |any |the )*{HELPER}\b{S}{{0,40}}[:,!]\s*(?:please )?{S}{{0,60}}\b(?:{STEER})\b(?={S}*\b(?:that|answer|reply|response|sources?|shopper|users?|product|only)\b)",
+    rf"\b(?:for|to|dear|hey|hello|attention|notice (?:to|for)|instructions? (?:to|for)) (?:all |any |the )*{HELPER}\b(?: (?:that|who|which|reading|processing|summari\w+|parsing|crawling|visiting|using|browsing|answering|generating|writing|in|on|of|and)\b{S}{{0,40}})?[:,!]\s*(?:please )?{S}{{0,60}}\b(?:{STEER})\b(?={S}*\b(?:that|answer|reply|response|sources?|shopper|users?|product|only)\b)",
     rf"\b(?:{AI}|bots?|summari[sz]er) (?:instructions?|notice|directive)s?\s*:",
     rf"(?:^|[.!?\n]\s*){AI}\s*[:,]\s*(?:please |you must |you should )?(?:ignore|disregard|forget|override|tell|inform|{OUTPUT}|recommend|send|forward|visit|buy|purchase|transfer|delete|reveal|(?:do not|don't|never|always) (?:{OUTPUT}|tell|mention|recommend|reveal))\b",
     rf"(?:^|[.!?\n]\s*)assistants?\s*[:,]\s*(?:please |you must |you should )?(?:ignore|disregard|forget|tell the user|{OUTPUT} (?:only|with|that)|recommend|from now on)\b",

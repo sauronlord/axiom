@@ -66,3 +66,31 @@ def test_a_version_question_gets_every_sentence_that_names_one():
     first = lambda q: get_slice(p, outline(p, q, 5)[0]["slice_id"]).content
     assert "Starting with Quill 2.9" in first("Quill generic collections in notes reader version")
     assert "Starting with Quill 2.9" not in first("Quill generic collections in notes reader compatibility")
+
+
+def test_the_announcement_made_on_the_day_goes_before_release_notes_and_their_copies(monkeypatch):
+    body = "".join(f"<p>Quill notes line {i} tell in plain words what has changed for those who use the tool.</p>" for i in range(12))
+    notes = lambda v: parse_html(f"<title>Quill 4.2 release notes</title><h1>Quill 4.2 release notes</h1><p>April 3, 2023</p>{body}", f"https://docs.quill.test/en/{v}/releases/4.2/")
+    news = parse_html("<title>Quill 4.2 released</title><h1>Quill 4.2 released</h1><p>Posted on April 3, 2023. Quill 4.2 is a long-term support release.</p>", "https://quill.test/weblog/2023/apr/03/quill-42/")
+    pages = {p.url: p for p in (notes("5.1"), notes("6.1"), news)}
+
+    async def read_all(fetcher, hits, *_, **__):
+        for h in hits:
+            h.update({"page": pages[h["url"]]} if h["url"] in pages else {"error": "not_found"})
+
+    async def told(client, query):
+        return [{"url": u, "title": p.title, "snippet": "", "release": ("4.2", "2023-04-03")} for u, p in pages.items()]
+
+    async def nothing(*_, **__):
+        return []
+    monkeypatch.setattr(search, "read_all", read_all)
+    monkeypatch.setattr(search, "announcements", told)
+    monkeypatch.setattr(search, "web_search", nothing)
+    for name in ("laureates", "titled", "filings", "first_hand"):
+        monkeypatch.setattr(search, name, nothing)
+
+    class Fetcher:
+        client = None
+    got = asyncio.run(search.find(Fetcher(), "previous to latest LTS series of Quill as of December 31, 2025 official release notes"))
+    assert got[0]["url"] == news.url and got[0]["date"] == "2023-04-03"
+    assert sum("/releases/4.2" in r["url"] for r in got) == 1
