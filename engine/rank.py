@@ -634,11 +634,33 @@ def said(stretch):
     return set(words(SUFFIX.sub("", s.title.split(" > ")[-1]) + " " + " ".join(units(s)[1][a:b + 1])))
 
 
+ASKS_VERSION = re.compile(r"\bversions?\b", re.I)
+IN_VERSION = re.compile(r"\b(?:starting (?:with|in|from)|beginning (?:with|in)|since|requires?|(?:introduced|added|changed|removed|deprecated|available) (?:in|since)) (?:[\w.]+ ){0,3}?v?\d+(?:\.\d+)+", re.I)
+
+
+def version_lines(scored, query, picked, room=90, most=2):
+    """The sentences that say from which version something holds and that no picked stretch has: each may tell of another version."""
+    if not ASKS_VERSION.search(query):
+        return []
+    asked, had, out = set(words(query)), {(s.slice_id, n) for _, s, a, b in picked for n in range(a, b + 1)}, []
+    for sc, s, i in scored:
+        u = units(s)[1][i]
+        if s.kind != "section" or (s.slice_id, i) in had or weigh(s) < 1 or not IN_VERSION.search(u) or len(asked & set(words(u))) < 3:
+            continue
+        if (n := tokens(u)) <= room:
+            out.append((sc, s, i, i))
+            room -= n
+        if len(out) == most:
+            break
+    return out
+
+
 def excerpt(scored, query, room=EXCERPT, known=(), many=0):
     """The best stretches of a page as one part, so that a reader who opens a single part still gets every fact."""
     ranked = stretches(scored, query)
     if not ranked:
         return None
+    many_asked = many
     picked, many = [], many or 3 + (room > 450) + (room > 600)
     _, s0, i0 = next(x for x in scored if x[1].kind == "section")
     first = next((x for x in ranked if x[1] is s0 and x[2] <= i0 <= x[3]), ranked[0])  # the best single sentence is always in it
@@ -666,6 +688,8 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
             quoted |= lines
             picked.append(x)
             room -= p.tokens
+    if picked and not many_asked:
+        picked += version_lines(scored, query, picked)
     return join([cut(s, a, b) for _, s, a, b in closed(picked)])
 
 

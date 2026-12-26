@@ -269,6 +269,10 @@ def wanted(query):
     return slice(1, 2) if PREVIOUS.search(query) else slice(0, 1)
 
 
+def same_version(a, b):
+    return re.sub(r"(?:\.0)+$", "", a) == re.sub(r"(?:\.0)+$", "", b)
+
+
 def pick_releases(rows, query, day=None):
     """The release lines asked about, newest first: the ones named, or the newest that were out on the day."""
     day = day or dt.date.today().isoformat()

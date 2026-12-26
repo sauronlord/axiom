@@ -14,11 +14,11 @@ from urllib.parse import parse_qsl, quote, urlencode, unquote, urljoin, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
-from .facts import asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
-from .library import OWNER, looked_up, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
+from .facts import VERSION, asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
+from .library import OWNER, same_version, looked_up, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
-from .rank import asks_column, ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
+from .rank import asks_column, ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, units, words
 from .safety import scrub
 from .works import issued, referenced, titled
 
@@ -241,6 +241,20 @@ def maker(url, query):
 
 RESEARCH = re.compile(r"\b(?:papers?|et al|preprint|arxiv|BLEU|top-[15]|ImageNet|mAP(?:-?\d+)?|perplexity|F1|ablation|state[- ]of[- ]the[- ]art)\b")
 ARXIV_ID = re.compile(r"(?:arxiv\.org/(?:abs|pdf|html)/|arxiv:\s?|/(?:abs|papers?|pdf)/)(\d{4}\.\d{4,5})(?!\d)", re.I)
+
+
+def page_of_row(page, line):
+    """The page of the release itself, when the row of a list of releases links to one."""
+    s, i = line
+    v = VERSION.search(units(s)[1][i])
+    if not v:
+        return None
+    host = urlsplit(page.url).hostname
+    for u, text in page.links:
+        at = urlsplit(u)
+        if at.hostname == host and at.path != urlsplit(page.url).path and not re.search(r"\.(?:zip|t?gz|xz|bz2|exe|msi|pkg|dmg|asc|sig|patch|diff)$", at.path) and any(same_version(x, v[1]) for x in re.findall(r"(?<![\d.])\d+(?:\.\d+)+(?![\d])", re.sub(r"(?<=\d)[_-](?=\d)", ".", at.path.rsplit("/", 1)[-1] or at.path.rstrip("/").rsplit("/", 1)[-1]) + " " + text)):
+            return u
+    return None
 
 
 def cited_paper(hits):
@@ -666,10 +680,22 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         out.insert(1, out.pop(at))
     out = out[:SITE_RESULTS if search_url else RESULTS]
 
+    # The maker's list has the date, and the release's own page says what it is about: that page first, the list second.
+    if out and newest and not role and not search_url and (p := out[0][1].get("page")) and maker(out[0][1]["url"], query) and left() > 3:
+        rows = await asyncio.to_thread(release_rows, p, query)
+        if len(rows) == 1 and (link := page_of_row(p, rows[0])):
+            own = {"url": link, "title": "", "snippet": ""}
+            await read_all(fetcher, [own], account, min(4, left() - 1))
+            if (q := own.get("page")) and q.slices and await asyncio.to_thread(key_lines, q, query, dates):
+                out = [x for x in out if canon(x[1]["url"]) != canon(link)]
+                out.insert(0, (out[0][0] + 1, own | {"release_page": True}, {"url": link, "title": (q.title or link)[:100], "date": q.date, "trust": max(trust(q), .7), "why": ["The maker's own page for this release."]}))
+
     def certain():
         """How many results are worth a reader's time: when the first is the very source asked for, the others only cost more to read."""
         h = out[0][1]
         p = h.get("page")
+        if h.get("release_page"):
+            return 2
         if newest and p and not search_url and not role:
             return 1 if "history" in told and key_lines(p, query, dates) else 2 if h.get("release") in told else len(out)
         if search_url or role or newest or not p or left() < 4:

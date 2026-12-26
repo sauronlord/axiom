@@ -1,0 +1,68 @@
+"""A release's own page before the maker's list of releases, and every sentence that says from which version something holds."""
+import asyncio
+
+import pytest
+
+from engine import search
+from engine.facts import release_rows
+from engine.page import parse_html
+from engine.rank import get_slice, outline
+
+ROWS = [("2026-10-09", "3.54.0"), ("2025-06-06", "3.50.1"), ("2025-05-29", "3.50.0"), ("2025-02-18", "3.49.1"), ("2025-02-06", "3.49.0"), ("2025-01-14", "3.48.0")]
+LIST = parse_html("<html><head><title>History Of Quill Releases</title></head><body><h1>History Of Quill Releases</h1><table><tr><th>Date</th><th>Version</th></tr>"
+                  + "".join(f'<tr><td>{d}</td><td><a href="/releaselog/{v.replace(".", "_")}.html">{v}</a></td></tr>' for d, v in ROWS) + "</table></body></html>", "https://quill.test/chronology.html")
+NEWEST = "newest Quill 3.x minor series initial release as of June 1 2025 official Quill release log"
+
+
+@pytest.mark.parametrize("query, link", [(NEWEST, "3_50_0"), ("previous to " + NEWEST, "3_49_0")])
+def test_the_row_of_a_release_leads_to_its_own_page(query, link):
+    rows = release_rows(LIST, query)
+    assert len(rows) == 1 and search.page_of_row(LIST, rows[0]) == f"https://quill.test/releaselog/{link}.html"
+
+
+def test_a_download_or_another_site_is_not_the_page_of_a_release():
+    p = parse_html('<html><body><table><tr><th>Date</th><th>Version</th></tr>' + "".join(f"<tr><td>{d}</td><td>{v}</td></tr>" for d, v in ROWS)
+                   + '</table><a href="/quill-3.50.0.zip">3.50.0</a><a href="https://other.test/3_50_0.html">3.50.0</a></body></html>', "https://quill.test/chronology.html")
+    assert search.page_of_row(p, release_rows(p, NEWEST)[0]) is None
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_find_puts_the_release_page_first_and_the_list_second(monkeypatch, works):
+    note = parse_html("<html><head><title>Quill Release 3.50.0 On 2025-05-29</title></head><body><h1>Quill Release 3.50.0 On 2025-05-29</h1><p>Adds a timeout for locks that block, and a faster planner.</p></body></html>",
+                      "https://quill.test/releaselog/3_50_0.html")
+
+    async def read_all(fetcher, hits, *_, **__):
+        for h in hits:
+            if h["url"] == LIST.url:
+                h["page"] = LIST
+            elif h["url"] == note.url and works:
+                h["page"] = note
+            else:
+                h["error"] = "not_found"
+
+    async def web(client, query, days, *_, **__):
+        return [{"url": LIST.url, "title": LIST.title, "snippet": "", "history": True}]
+
+    async def nothing(*_, **__):
+        return []
+    monkeypatch.setattr(search, "read_all", read_all)
+    monkeypatch.setattr(search, "web_search", web)
+    for name in ("laureates", "titled", "filings", "announcements", "first_hand"):
+        monkeypatch.setattr(search, name, nothing)
+
+    class Fetcher:
+        client = None
+    got = [r["url"] for r in asyncio.run(search.find(Fetcher(), NEWEST))]
+    assert got == ([note.url, LIST.url] if works else [LIST.url])
+
+
+FILL = "".join(f"<p>Plain words of paragraph {i} say how the tool treats collections in day to day work and nothing else.</p>" for i in range(30))
+RULES = ("<html><head><title>Quill rule 12</title></head><body><h1>Quill rule 12</h1><h2>Compatibility</h2><p>Generic collections in notes need the reader version 2.7 of Quill. Generic collections are read by the Quill reader.</p>" + FILL
+         + "<h2>Details</h2><p>Starting with Quill 2.9, the following built-in collections become generic at runtime:</p><ul>" + "".join(f"<li>{w}</li>" for w in ("list", "tuple", "map", "set", "queue", "stack", "chain", "table", "heap", "ring")) + "</ul></body></html>")
+
+
+def test_a_version_question_gets_every_sentence_that_names_one():
+    p = parse_html(RULES, "https://quill.test/12")
+    first = lambda q: get_slice(p, outline(p, q, 5)[0]["slice_id"]).content
+    assert "Starting with Quill 2.9" in first("Quill generic collections in notes reader version")
+    assert "Starting with Quill 2.9" not in first("Quill generic collections in notes reader compatibility")
