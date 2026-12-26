@@ -491,6 +491,16 @@ def finish(page):
             s.content = re.sub(r"^- [^\n»]{1,60}»\s*$\n?", "", s.content, flags=re.M)
         if s.kind == "section" and WHO.search(s.content):
             s.content = "\n".join(y for x in s.content.split("\n") if (y := WHO.sub("", x).strip() if len(x) < 120 else x))
+    for s in page.slices:  # headings and captions can carry orders too
+        if is_order(s.title):
+            s.title = scrub(s.title)[0].strip(" >") or "Part of this page"
+            page.warn("injection", "Removed page text that tried to give instructions to an AI agent.")
+        if s.kind != "section" and is_order(s.content):
+            s.content = scrub(s.content)[0]
+            page.warn("injection", "Removed page text that tried to give instructions to an AI agent.")
+    if is_order(page.title):
+        page.title = scrub(page.title)[0].strip(" -|") or "Untitled page"
+        page.warn("injection", "Removed page text that tried to give instructions to an AI agent.")
     page.slices = [s for s in page.slices if s.content.strip()]
     page.text = "\n".join(f"{s.title}\n{s.content}" for s in page.slices if s.kind != "table")
     return page

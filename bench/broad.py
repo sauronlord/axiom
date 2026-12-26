@@ -68,7 +68,7 @@ async def play(part, groups, verbose, live):
         if not live:
             kept = keeping()
             server.app.state.fetcher.raw = kept.raw if hasattr(server.app.state, "fetcher") else None
-        web = httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://engine", timeout=60)
+        web = httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://127.0.0.1", timeout=60)
         room = asyncio.Semaphore(6)
 
         async def post(path, **body):
