@@ -31,6 +31,10 @@ def roles(ask, source, finance, engineering, security, proofs):
     return ([(ask, "finance"), (ask, "engineering"), (ask, "security")], [finance, engineering, security], source, proofs)
 
 
+def each(ask, source, finance, engineering, security, proofs):
+    return ([(ask, "finance"), (ask, "engineering"), (ask, "security")], finance + engineering + security, source, proofs, {"own": (finance, engineering, security)})
+
+
 WEB = {
     "filing": [
         filing("Caterpillar", "CIK0000018230/us-gaap/Assets", "FY2021", "total assets December 31 2021", "82,793"),
@@ -131,6 +135,20 @@ WEB = {
         roles("Amazon API Gateway launch review", r"amazon\.com|aws", r"\$(?:3\.50|1\.00)", r"10,000 requests per second|29 seconds|10 MB", r"(?i)IAM|WAF|TLS", ["https://aws.amazon.com/api-gateway/pricing/", "https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html", "https://docs.aws.amazon.com/apigateway/latest/developerguide/security.html"]),
         roles("Azure Functions launch review", r"microsoft|azure", r"\$0\.20|1 million|400,000", r"230 seconds|1\.5 GB|10 minutes", r"(?i)encrypt|managed identit", ["https://azure.microsoft.com/en-us/pricing/details/functions/", "https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale", "https://learn.microsoft.com/en-us/azure/azure-functions/security-concepts"]),
         roles("DigitalOcean App Platform purchase review", r"digitalocean", r"\$(?:5|3)\b", r"(?i)maximum|limit", r"SOC 2|SOC 3|encrypt", ["https://www.digitalocean.com/pricing/app-platform", "https://docs.digitalocean.com/products/app-platform/details/limits/", "https://www.digitalocean.com/trust/certification-reports"]),
+    ],
+    "role3": [  # databases, payment, messaging and developer tools: each role's own replies must hold its facts
+        each("Supabase pro plan review", r"supabase", [r"\$25", r"0\.125|0\.09"], [r"256 ?MB", r"400 ?s"], [r"AES-256", r"SOC ?2"], ["https://supabase.com/docs/guides/platform/billing-on-supabase", "https://supabase.com/pricing", "https://supabase.com/docs/guides/functions/limits", "https://supabase.com/security"]),
+        each("Upstash Redis production review", r"upstash", [r"\$0\.20? per 100K", r"\$0\.25"], [r"10 ?MB", r"10,000|20,000"], [r"TLS", r"(?i)at rest"], ["https://upstash.com/docs/redis/overall/billing", "https://upstash.com/docs/redis/features/security"]),
+        each("Fly.io production review", r"fly\.io", [r"\$0\.15", r"\$0\.02"], [r"(?i)concurrency"], [r"Firecracker", r"SOC ?2"], ["https://fly.io/pricing.md", "https://docs.fly.io/security/security-at-fly-io", "https://docs.fly.io/blueprints/setting-concurrency-limits"]),
+        each("Firebase Firestore launch review", r"google", [r"50,000", r"20,000"], [r"1 MiB", r"(?i)270.seconds|10 MiB|18 MiB"], [r"IAM", r"(?i)security rules"], ["https://firebase.google.com/docs/firestore/pricing", "https://docs.cloud.google.com/firestore/quotas", "https://firebase.google.com/docs/firestore/security/overview", "https://firebase.google.com/docs/firestore/security/iam"]),
+        each("Algolia production review", r"algolia", [r"\$0\.(?:50|60)", r"10,000"], [r"50 MB", r"(?i)10,000 indexing"], [r"SOC ?[23]", r"(?i)encrypt"], ["https://www.algolia.com/pricing", "https://www.algolia.com/doc/guides/scaling/algolia-service-limits.md", "https://www.algolia.com/policies/security-measures"]),
+        each("CircleCI launch review", r"circleci", [r"30,000", r"\$15"], [r"(?i)concurren"], [r"SOC ?2", r"(?i)encrypt"], ["https://circleci.com/pricing", "https://circleci.com/security"]),
+        each("Sentry purchase review", r"sentry", [r"0\.000363", r"50,000"], [r"(?i)\d+ ?(?:KB|MB|events|requests)"], [r"SOC 2", r"ISO 27001"], ["https://sentry.io/pricing", "https://sentry.io/security", "https://docs.sentry.io/pricing/quotas/manage-event-stream-guide"]),
+        each("Auth0 purchase review", r"auth0", [r"\$35", r"\$150"], [r"(?i)20 seconds|RPS|requests per second"], [r"(?i)encrypt"], ["https://auth0.com/pricing.md", "https://auth0.com/docs/customize/actions/limitations", "https://auth0.com/docs/secure/data-privacy-and-compliance/gdpr"]),
+        each("Neon Postgres production review", r"neon", [r"0\.106", r"0\.35"], [r"(?i)\d+ (?:GB|MB|CU|connections)"], [r"TLS", r"SOC 2"], ["https://neon.com/pricing", "https://neon.com/docs/security/security-overview", "https://neon.com/docs/introduction/plans"]),
+        each("Stripe Connect launch review", r"stripe", [r"0\.25%"], [r"(?i)per second"], [r"PCI"], ["https://stripe.com/connect/pricing", "https://docs.stripe.com/rate-limits", "https://docs.stripe.com/security"]),
+        each("Postmark purchase review", r"postmark", [r"\$15"], [r"(?i)10 ?MB|50 (?:messages|recipients)|\b500\b"], [r"(?i)TLS|SOC 2|encrypt"], ["https://postmarkapp.com/pricing", "https://postmarkapp.com/developer/api/email-api", "https://postmarkapp.com/developer/user-guide/send-email-with-smtp"]),
+        each("PlanetScale production review", r"planetscale", [r"\$\d+"], [r"(?i)\d+ (?:GB|MB|seconds|connections)|100,000"], [r"(?i)encrypt", r"SOC 2"], ["https://planetscale.com/pricing", "https://planetscale.com/docs/security", "https://planetscale.com/docs/vitess/troubleshooting/planetscale-system-limits"]),
     ],
     "paper": [
         (["\"Adam: A Method for Stochastic Optimization\" default settings alpha beta1 beta2 epsilon"], [r"0\.001", r"0\.999"], r"1412\.6980|arxiv", ["https://arxiv.org/pdf/1412.6980"]),
