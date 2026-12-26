@@ -8,14 +8,16 @@ import re
 import shutil
 import time
 from itertools import zip_longest
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from itertools import zip_longest
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from bs4 import BeautifulSoup
 
+from .facts import asked_kinds, asks_about_someone, person, someone
 from .library import MONTH_NAMES, encyclopedia, filings, releases, written
 from .page import DATE, parse_date, squash
-from .rank import best_sentence, bm25, role_topic, role_words, trust, words
+from .rank import ASKING, best_sentence, bm25, role_topic, role_words, trust, words
 from .safety import scrub
 from .works import referenced, titled
 
@@ -23,7 +25,7 @@ log = logging.getLogger("engine")
 READ_SECONDS = 9
 SEARCH_SECONDS = 7  # for a site's own search
 CANDIDATES = 14
-RESULTS, SITE_RESULTS = 6, 10  # from one site the pages are alike, so more of them are shown
+RESULTS, SITE_RESULTS = 5, 8  # from one site the pages are alike, so more of them are shown
 
 
 # ---------- general web search. Each provider returns [{url, title, snippet}] ----------
@@ -113,7 +115,6 @@ async def web_search(client, query, days, tell=quiet):
 # ---------- a site's own search ----------
 def fill(search_url, q):
     if re.search(r"\{\w+\}|%7B\w+%7D", search_url):
-        from urllib.parse import quote
         return re.sub(r"\{\w+\}|%7B\w+%7D", quote(q), search_url)
     u = urlsplit(search_url)
     pairs = parse_qsl(u.query, keep_blank_values=True)
@@ -244,6 +245,10 @@ def same_text(hits):
     for h in hits:
         p = h.get("page")
         k = (urlsplit(h["url"]).hostname, p.title, len(p.text), p.text[:2000]) if p and p.text else id(h)
+        if urlsplit(h["url"]).netloc.endswith("wikipedia.org"):
+            if re.match(r"/wiki/(?:User|Talk|User_talk|Wikipedia|Draft|Template)(?:_talk)?:", urlsplit(h["url"]).path):
+                continue  # a discussion about an article is not the article
+            k = p.title if p and p.text else k
         if k not in seen:
             seen.add(k); out.append(h)
     return out
@@ -299,7 +304,11 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)
         if role:
-            hits += await site_search(fetcher, search_url, f"{query} {role}", account)
+            # A site's search may need every word to match, so the subject is also tried with one word of the role at a time.
+            subject = " ".join(w for w in re.findall(r"[\w'\-]+", query) if words(w) and not set(words(w)) & ASKING)
+            each = sorted({w for w in re.findall(r"[a-z][a-z\-]{3,}", role.lower()) if role_words(w)}, key=len, reverse=True)[:4]
+            lists = [hits, *await asyncio.gather(*(site_search(fetcher, search_url, q, account) for q in [f"{query} {role}", *(f"{subject} {w}" for w in each)]))]
+            hits = [h for group in zip_longest(*lists) for h in group if h]
     else:
         asks = [web_search(fetcher.client, query, max_age_days, tell)]
         if role:
@@ -324,6 +333,15 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                     if h.get("page") and h["page"].superseded_by and canon(h["page"].superseded_by) not in known])[:4]
     await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
+
+    # "Birth year of the architect who designed X": X's pages name the person, whose own article has the year.
+    if not search_url and (kind := asks_about_someone(query)) and left() > 1:
+        who = await asyncio.to_thread(someone, [h["page"] for h in hits if h.get("page")], query, kind)
+        if who:
+            own = {"url": "https://en.wikipedia.org/wiki/" + quote(who.replace(" ", "_")), "title": who, "snippet": ""}
+            await read_all(fetcher, [own], account, min(5, left()))
+            if own.get("page") and person(own["page"]):
+                hits.append(own | {"person": who})
     listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b")
     hits = [h for h in hits if not h.get("reference") or h.get("page") and not listing.search(h["page"].text[:700])]  # a guessed article that could not be opened
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
@@ -368,7 +386,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             t = max(t, .9)
         score = rel[i] / top_rel + .25 * (1 - i / len(hits)) + .5 * t
         if role:
-            score += .5 * fit[i] / top_fit + .6 * label[i] / top_label
+            score += (1 if search_url else .5) * fit[i] / top_fit + .6 * label[i] / top_label
         if age is not None:
             score += .2 * max(0, 1 - age / 1095)
         elif max_age_days:
@@ -379,6 +397,9 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 told.add(h["release"])
                 score += 3
                 why.append(f"The maker's own page for {h['release'][0]}.")
+            if h.get("person"):
+                score += 4
+                why.append(f"About {h['person']}, whom the question describes.")
             if h.get("history") and p and "history" not in told and len(DATE.findall(p.text[:200_000])) > 8:
                 told.add("history")
                 score += 3
@@ -389,7 +410,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             elif maker(h["url"], query):
                 score += .6 if newest else .35
             if h.get("reference") and p:
-                score += .3 * h["reference"] * (.3 if newest else 1)
+                score += (.8 if asked_kinds(query) else .3) * h["reference"] * (.3 if newest else 1)
                 t = max(t, .7)
         if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist
             score -= 1.2
@@ -409,6 +430,6 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         for n, (_, h, r) in enumerate(out):
             p = h.get("page")
             line = best_sentence(p, query + " " + (role or "")) if p and left() > 1 and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
-            r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:150]
+            r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:120]
     await asyncio.to_thread(reasons)
     return [r for *_, r in out]

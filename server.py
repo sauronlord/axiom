@@ -28,7 +28,7 @@ from engine.rank import best_line, get_slice, missing_names, outline as make_out
 from engine.search import find
 
 CONTRACT = "agent-search/1"
-OUTLINE = 10  # the contract allows 200, but every line costs the agent, and the best parts come first
+OUTLINE = 6  # the contract allows 200, but every line costs the agent, and the best parts come first
 STATUS = {"unsupported": 400, "blocked": 403, "not_found": 404, "internal": 502}
 
 

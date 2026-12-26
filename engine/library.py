@@ -158,10 +158,12 @@ def phrases(query):
 def encyclopedia(query):
     """Articles that may exist about the things a question names, likeliest first. One that does not exist is dropped when it is opened."""
     best, keys = {}, {k.lower() for k in KEYS.findall(query)}
-    for n in phrases(query):
+    names = [x for n in phrases(query) for x in dict.fromkeys((n, re.sub(r"(?: (?:[A-Z]{3,}|Inc\.?|National|U\.S\.))+$", "", n)))]  # "James Webb Space Telescope NASA"
+    for n in names:
         short = re.search(r"\b(?:19|20)\d\d [A-Z].*", n)  # "Rio 2016 Summer Olympics" is listed as "2016 Summer Olympics"
         moved = re.fullmatch(r"(.+?) ((?:19|20)\d\d)", n)
-        t = short[0] if short else f"{moved[2]} {moved[1]}" if moved else n
+        event = re.search(r"\b((?:19|20)\d\d) (?:[A-Z][\w.]* ){1,3}?((?:Summer|Winter) (?:Olympics|Olympic Games|Paralympics))\b", n)
+        t = f"{event[1]} {event[2]}".replace("Olympic Games", "Olympics") if event else short[0] if short else f"{moved[2]} {moved[1]}" if moved else n
         if not re.search(r"\d{4}", t):
             guesses = [(t, 1 + .1 * min(4, len(t.split())))]  # "Golden Gate Bridge" says more than "Kenya"
         else:
@@ -213,6 +215,17 @@ def which_product(query, slugs):
     return best
 
 
+PREVIOUS = re.compile(r"\b(?:previous|prior|preceding|second)[ -](?:to )?(?:the )?(?:newest|latest|most recent)|\b(?:one|version|series|release|line) before the (?:newest|latest|most recent)", re.I)
+
+
+def wanted(query):
+    """Which places in a newest-first list a question asks for: the first, the one before it, or the first two."""
+    m = re.search(r"\b(two|three|2|3) (?:\w+ ){0,2}(?:newest|latest|most recent)|\b(?:newest|latest|most recent) (two|three|2|3)\b", query, re.I)
+    if m:
+        return slice(0, COUNTS[(m[1] or m[2]).lower()])
+    return slice(1, 2) if PREVIOUS.search(query) else slice(0, 1)
+
+
 def pick_releases(rows, query, day=None):
     """The release lines asked about, newest first: the ones named, or the newest that were out on the day."""
     day = day or dt.date.today().isoformat()
@@ -226,8 +239,7 @@ def pick_releases(rows, query, day=None):
         out = [r for r in out if r[2]]
     if m := re.search(r"\b(\d+)\.x\b", query):  # a calendar that only lists "3" cannot tell 3.1 from 3.2
         out = [r for r in out if r[0].startswith(m[1] + ".")]
-    m = re.search(r"\b(two|three|2|3) (?:\w+ ){0,2}(?:newest|latest|most recent)|\b(?:newest|latest|most recent) (two|three|2|3)\b", query, re.I)
-    return sorted(out, key=lambda r: r[1], reverse=True)[:COUNTS[(m[1] or m[2]).lower()] if m else 1]
+    return sorted(out, key=lambda r: r[1], reverse=True)[wanted(query)]
 
 
 def makers_site(product):

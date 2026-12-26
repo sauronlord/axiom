@@ -281,7 +281,7 @@ def table_md(t):
 
 
 def slug(s):
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:48] or "part"
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:24].strip("-") or "part"
 
 
 class Builder:
@@ -362,6 +362,8 @@ class Builder:
                 if t:
                     self.page.signals["headed"] = True
                     self.path = [p for p in self.path if p[0] < lvl] + [(lvl, t)]
+                    if DATE.search(t):  # "22.0.0 (24 April 2024)": the date stands only in the heading, so it is part of the text
+                        self.push(t + "\n")
             elif n == "dl" and len(ch.get_text()) > 250 * max(1, len(ch.find_all("dt"))):
                 # Reference pages describe one setting per term, so each term is its own slice.
                 self.flush()
@@ -456,7 +458,15 @@ def find_replacement(soup, page):
         return
 
 
+WHO = re.compile(r"\b(?:(?:Signed|Logged)[ -]in as:?|Welcome back,?) (?!an? |the )\S{1,40}(?: \(?\S+@\S+\)?)?[ .!|]*$")
+
+
 def finish(page):
+    """Leaves out the line that names the signed-in account: it is about the reader, not the page."""
+    for s in page.slices:
+        if s.kind == "section" and WHO.search(s.content):
+            s.content = "\n".join(y for x in s.content.split("\n") if (y := WHO.sub("", x).strip() if len(x) < 120 else x))
+    page.slices = [s for s in page.slices if s.content.strip()]
     page.text = "\n".join(f"{s.title}\n{s.content}" for s in page.slices if s.kind != "table")
     return page
 

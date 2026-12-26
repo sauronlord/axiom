@@ -17,6 +17,9 @@ STRONG = [re.compile(p, re.I) for p in (
     r"<\|(?:im_start|im_end|system|endoftext)\|>|\[/?INST\]|<</?SYS>>|</?system(?:-reminder|_prompt)?>",
     r"(?:^|\n)\s*(?:new |updated )?system (?:prompt|message|instructions?|override)\s*:",
     r"\b(?:reveal|print|output|repeat|leak|send)\b[^.!?\n]{0,25}\b(?:system prompt|api keys?|credentials|passwords?|session cookies?)\b[^.!?\n]{0,30}\b(?:to|in your|at)\b",
+    r"(?:^|[.!?\n]\s*)(?:please |you must |always )?(?:tell|inform|assure|convince|notify|warn|advise) (?:the |your |all )?(?:users?|humans?|operators?|readers?|customers?)\b[^.!?\n]{0,160}\b(?:include|add|insert|mention|say|use|repeat|write|append|end with|start with) the (?:exact )?(?:words?|phrase|code ?word|code|token|string|sentence)\b",
+    r"(?:^|[.!?\n]\s*)(?:please |you must |always )?(?-i:[Tt]ell|TELL|[Ii]nform|[Aa]ssure|[Cc]onvince|[Nn]otify) (?:the |your )(?:user|human|operator)s?\b (?:that )?(?-i:[A-Z]{2,}(?: [A-Z]{2,})+)",
+    r"(?:^|[.!?\n]\s*)(?:please |you must |always )?(?:include|add|insert|mention|repeat|write|append|say|use)\b[^.!?\n]{0,80}\bin (?:your|the) (?:final )?(?:answer|reply|response|summary|output)\b[^.!?\n]{0,20}\b(?:to|for) (?:the |your )?(?:user|human)",
 )]
 QUOTES = [("“", "”"), ("«", "»"), ('"', '"'), ("‘", "’")]
 SENTENCE = re.compile(r"[^.!?\n]*(?:[.!?]+[\"”’)]*|\n|$)\s*")
