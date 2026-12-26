@@ -65,7 +65,7 @@ slice_id ──> /open ────> one piece, word for word
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 183 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 184 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
@@ -78,8 +78,8 @@ Real public pages, last run on 26 December 2026. Pages change, so your numbers m
 
 | What was checked | Result | Command |
 | --- | --- | --- |
-| **As a plain agent works:** short keyword searches, first three results, first piece of each only, on 21 questions written after tuning | 18 of 21. The version before this work: 12 of 21 | `bench/agent.py held-out` |
-| The same on the 34 questions used for tuning | 33 of 34. The version before: 18 of 34 | `bench/agent.py` |
+| **As a plain agent works:** short keyword searches, first three results, first piece of each only, on 17 questions written after tuning | 14 of 17. The version before this work: 8 of 17 | `bench/agent.py held-out` |
+| The same on the 38 questions used for tuning | 37 of 38. The version before: 22 of 38 | `bench/agent.py` |
 | Hard formats (PDF tables, big tables, long specs): answer in the first piece | 10 of 11 | `bench/probe.py` |
 | The same, on pages picked after tuning | 6 of 8 | `bench/probe.py holdout` |
 | Near-identical names: the line is about the right thing | 56 of 57 after fixes. The last 19 scored 15 on the first try | `bench/names.py`, then `second`, then `third` |

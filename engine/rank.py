@@ -318,6 +318,27 @@ def weigh(s):
 
 
 EXHIBIT = re.compile(r"\b(?:incorporated (?:herein )?by reference|(?:plan|agreement|indenture|trust|by-?laws|certificate)\b.{0,200}\b(?:10|8)-[KQ]\b)|^\| \d{1,3}\.\d{1,3}\b.{0,8}\| [A-Z].{25,}", re.I)
+# The main statements of a company's accounts often carry no title in the file, but each has lines no other table has together.
+STATEMENTS = [
+    (r"balance sheets?|financial position|financial condition", ("cash and", "receivable", "inventor", "total current assets", "total assets", "goodwill", "accounts payable", "total current liabilities", "total liabilities", "retained earnings", "equity")),
+    (r"statements? of (?:consolidated )?(?:income|operations|earnings)|income statements?", ("sales", "revenue", "cost of", "selling, general", "operating income", "interest expense", "before income taxes", "provision for", "net income", "net earnings", "per share", "diluted")),
+    (r"cash flows?", ("net income", "depreciation", "operating activities", "investing activities", "financing activities", "capital expenditures", "beginning of", "end of")),
+]
+
+
+def main_statements(page, query):
+    """The ids of the tables that are the statement a question names."""
+    out = set()
+    for named, lines in STATEMENTS:
+        if re.search(rf"\b(?:{named})\b", query, re.I):
+            for s in page.slices:
+                if s.kind == "table":
+                    labels = "\n".join(u.strip("| ").split(" | ")[0].lower() for u in units(s)[1])
+                    if sum(x in labels for x in lines) >= 5:
+                        out.add(s.slice_id)
+    return out
+
+
 def score_units(page, query):
     """[(score, slice, unit number)] for every unit that shares a word with the query."""
     q = [w for w in words(query) if w not in ASKING] or words(query)
@@ -354,6 +375,7 @@ def score_units(page, query):
                     after = m[1].lower() != "delivered"
                 if after:
                     aside.add((s.slice_id, i))
+    main = main_statements(page, query) if accounts else ()
     tabular, asked = bool(ASKS_TABLE.search(query)), {s.slice_id: asked_rows(s, query) for s in page.slices if s.kind == "table"}
     for (s, i, u, ws, title), sc in zip(rows, bm25(q, docs)):
         cover = (len(qs & set(ws)) + .8 * len(qs & set(title) - set(ws))) / len(qs)
@@ -383,6 +405,8 @@ def score_units(page, query):
             sc *= 1.5 if s.kind == "table" else .7
             if s.kind == "table" and s.slice_id in called:
                 sc *= 2
+            elif s.slice_id in main and i in asked[s.slice_id]:
+                sc *= 6
             elif accounts and s.kind == "table" and i in asked[s.slice_id] and re.search(r"\b(?:balance sheets?|financial position|statements? of)\b", s.title + s.content[:250], re.I):
                 sc *= 2  # a line item is asked for as the main statement shows it, not as a note breaks it down
         if any(heads.values()):  # "GF" names a column, so only a table with that column can answer

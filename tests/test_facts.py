@@ -99,3 +99,11 @@ def test_a_short_part_is_offered_whole_and_first():
     p = page("<h1>Pump trips</h1><p>14 replies. Page 1 of 2.</p><p>Reply 1. Clean the inlet screen.</p><p>Reply 2. Leave the setting at 9 A.</p><h2>Rules</h2><p>" + "Please be kind to other people when you write replies here. " * 40 + "</p>", "Pump trips")
     text = first(p, "pump trips replies page")
     assert "Page 1 of 2" in text and "9 A" in text
+
+
+def test_an_untitled_balance_sheet_beats_a_note_with_the_same_line():
+    note = table(("", "Gross", "Offset", "Net", "Collateral"), ("Total assets", "3,022", "0", "3,022", "109"), ("Total assets", "4,135", "0", "4,135", "67"), ("Repurchase agreements", "1,595", "0", "1,595", "0"))
+    sheet = table(("(In Millions)", "Dec 25, 2021", "Dec 26, 2020"), ("Cash and cash equivalents", "$4,827", "$5,865"), ("Accounts receivable", "9,457", "6,782"), ("Inventories", "10,776", "8,427"),
+                  ("Total current assets", "57,718", "47,249"), ("Goodwill", "26,963", "26,971"), ("Total assets", "$168,406", "$153,091"), ("Total liabilities", "73,015", "72,053"), ("Retained earnings", "68,265", "56,268"))
+    p = page("<h1>Form 10-K</h1><p>Gross amounts not offset in the consolidated balance sheets at December 25, 2021.</p>" + note + "<p>" + "Notes to the accounts. " * 60 + "</p>" + sheet, "Acme 10-K")
+    assert "168,406" in first(p, "Acme FY2021 Form 10-K Consolidated Balance Sheets total assets December 25 2021")

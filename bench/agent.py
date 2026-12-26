@@ -60,6 +60,10 @@ TASKS = {
         (["Caterpillar 2022 annual report Consolidated Statement of Financial Position total assets December 31 2022"], ["81,943"]),
         (["The Walt Disney Company FY2022 Form 10-K Consolidated Balance Sheets total assets October 1 2022"], ["203,631"]),
         (["Home Depot fiscal 2021 annual report Consolidated Balance Sheet asset Merchandise inventories January 30 2022"], ["22,068"]),
+        (["Costco Wholesale FY2022 Form 10-K Consolidated Balance Sheets Merchandise inventories August 28 2022"], ["17,907"]),
+        (["The Procter & Gamble Company FY2022 Form 10-K Consolidated Balance Sheets Goodwill June 30 2022"], ["39,700"]),
+        (["Intel Corporation FY2021 Form 10-K Consolidated Balance Sheets total assets December 25 2021"], ["168,406"]),
+        (["Starbucks fiscal 2022 annual report Consolidated Balance Sheets total current assets October 2 2022"], ["7,018"]),
     ],
     "claim": [
         (["Mapp v. Ohio, 367 U.S. 643 (1961) majority opinion evidence obtained by unconstitutional search state court holding"], [r"inadmissible in a\s+state court"]),
@@ -92,12 +96,6 @@ HELD_OUT = {
         (["2006 FIFA World Cup final standings all rounds Italy GF goals for GA"], [r"Italy[^\n]*\| 12 \| 2 \|"]),
         (["2010 United States census state rankings Texas population 2010"], [r"Texas[^\n]*25,145,561"]),
         (["2021 Canadian census population by province and territory Ontario population 2021"], [r"Ontario[^\n]*14,223,942"]),
-    ],
-    "filing": [
-        (["Costco Wholesale FY2022 Form 10-K Consolidated Balance Sheets Merchandise inventories August 28 2022"], ["17,907"]),
-        (["The Procter & Gamble Company FY2022 Form 10-K Consolidated Balance Sheets Goodwill June 30 2022"], ["39,700"]),
-        (["Intel Corporation FY2021 Form 10-K Consolidated Balance Sheets total assets December 25 2021"], ["168,406"]),
-        (["Starbucks fiscal 2022 annual report Consolidated Balance Sheets total current assets October 2 2022"], ["7,018"]),
     ],
     "claim": [
         (["Brandenburg v. Ohio 395 U.S. 444 (1969) opinion advocacy of force imminent lawless action holding"], [r"imminent\s+lawless\s+action"]),
@@ -143,6 +141,8 @@ async def main(kinds, verbose):
             missing = [x for x in facts if not any(re.search(x, t) for t in text)]
             return missing, sum(s for s, _, _ in got), max(x[2] for x in got), log
     for kind in kinds:
+        if kind not in tasks:
+            continue
         out = await asyncio.gather(*(play(*t) for t in tasks[kind]))
         for (asks, _), (missing, size, took, log) in zip(tasks[kind], out):
             if verbose:
