@@ -150,7 +150,8 @@ def fact_line(page, query):
         return None
     about = set(words(subject(page)))
     ours = bool(about) and len(about & set(words(query))) >= .5 * len(about)
-    main = max(phrases(query), key=len, default="")
+    names = phrases(query)  # "Statue of Liberty dedication year National Park Service": the page tells which of them is asked about
+    main = max([n for n in names if about and len(about & set(words(n))) >= .5 * len(about)] or names, key=len, default="")
     by_name = not ours and " " in main and bool(about & set(words(query))) and page.text[:60_000].lower().count(main.lower()) >= 3  # "Facts & Figures About the Bridge", on the bridge's own site
     ours = ours or by_name
     someone = kinds[0][0] == "birth" and person(page)
