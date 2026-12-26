@@ -26,9 +26,9 @@ from engine.answer import ask, not_yet, read_page, unknown
 from engine.fetch import CALL_SECONDS, LARGE_SECONDS, EngineError, Fetcher
 from engine.page import tokens
 from engine.library import release_dates
-from engine.rank import best_line, get_slice, missing_names, outline as make_outline
+from engine.rank import best_line, get_slice, missing_names, outline as make_outline, role_view
 from engine.prizes import load as load_prizes
-from engine.search import find
+from engine.search import asked_as, find
 
 CONTRACT = "agent-search/1"
 OUTLINE = 5  # the contract allows 200, but every line costs the agent, and the best parts come first
@@ -191,7 +191,7 @@ async def do_inspect(r: Inspect, req: Request):
         fetcher = req.app.state.fetcher
         page, dates = await asyncio.gather(fetcher.page(r.url, account), release_dates(fetcher.client, r.query))
         # The exact sentence or row first, then whole sections, best match first.
-        return page, listing(await asyncio.to_thread(make_outline, page, r.query, OUTLINE, dates))
+        return page, listing(await asyncio.to_thread(make_outline, page, role_view(r.query, asked_as(r.url, r.query)), OUTLINE, dates))
     page, outline = await within(CALL_SECONDS, read(), lambda: req.app.state.fetcher.large(r.url, account))
     warnings = page.warnings + not_there(page, r.query)
     while size([outline, warnings]) > 60_000:

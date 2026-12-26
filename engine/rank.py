@@ -12,9 +12,9 @@ STOP = set("a an the of to in on for and or is are was were be been do does did 
            "would will i we you my our your it its this that these those with from by at as if there here has have had about into than then s t".split())
 # What each line of work tends to need. Matched against the words in the role.
 ROLES = [
-    (r"financ|account|procure|buyer|purchas|budget|cfo|sales", "price pricing cost fee charge billing billed plan invoice month minimum contract discount included usd"),
-    (r"engineer|develop|program|devops|sre|architect|technical", "limit configuration reference api documentation memory cpu runtime request latency timeout code error version"),
-    (r"secur|privacy|complian|risk|audit|ciso", "security isolation compliance sandbox vulnerability patch encryption breach incident certification threat access data"),
+    (r"financ|account|procure|buyer|purchas|budget|cfo|sales", "pricing price cost fee charge billing billed plan invoice month minimum contract discount free included requests usd"),
+    (r"engineer|develop|program|devops|sre|architect|technical", "limits quotas configuration memory maximum reference api documentation cpu runtime request latency timeout code error version"),
+    (r"secur|privacy|complian|risk|audit|ciso", "security isolation encryption key compliance sandbox vulnerability patch breach incident certification threat access data"),
     (r"legal|law|counsel|paralegal", "law statute regulation court case liability section act ruling clause terms"),
     (r"official|government|council|regulat|public|inspector", "permit licence regulation requirement guidance public health community code council programme"),
     (r"market|communicat|brand", "audience campaign customer story positioning brand competitor"),
@@ -63,6 +63,12 @@ def role_words(role):
 def role_topic(role):
     """The few words to search for on behalf of a role, or None for a role we know nothing about."""
     return next((" ".join(extra.split()[:3]) for pat, extra in ROLES if role and re.search(r"\b(?:" + pat + ")", role, re.I)), None)
+
+
+def role_view(query, role):
+    """The question as a role means it, for choosing the part of a page to show."""
+    extra = next((x for pat, x in ROLES if role and re.search(r"\b(?:" + pat + ")", role, re.I)), "")
+    return f"{query} {' '.join(extra.split()[:9])}".strip()
 
 
 def bm25(query, docs):

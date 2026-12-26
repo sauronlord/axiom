@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import time
+from collections import OrderedDict
 from itertools import zip_longest
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -14,7 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .facts import asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
-from .library import MONTH_NAMES, as_of, encyclopedia, filings, own_sites, releases, written
+from .library import MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
 from .rank import ASKING, RANKED_LIST, best_sentence, bm25, role_topic, role_words, trust, words
@@ -261,7 +262,10 @@ async def first_hand(client, query, topic, days):
     if not topic and not asked_kinds(query) and not FIRST_HAND.search(query):
         return []
     sites = await own_sites(client, query)
-    lists = await asyncio.gather(*(web_search(client, f"{query} {topic}".strip() + f" site:{s}", days) for s in sites))
+    name = topic and max(phrases(query), key=len, default="")  # "AWS Lambda pricing price cost", without the rest of the question
+    asks = [(q, s) for s in sites for q in dict.fromkeys(x for x in (f"{query} {topic}".strip(), name and f"{name} {topic}") if x)]
+    lists = await asyncio.gather(*(web_search(client, f"{q} site:{s}", days) for q, s in asks))
+    sites = [s for _, s in asks]
     inside = lambda u, s: ("." + (urlsplit(u).hostname or "")).endswith("." + s)
     lists = [[h | {"own": s} for h in l if inside(h["url"], s) and not foreign(h["url"]) and not re.search(r"\?.*(?:format=json|search)|^https?://api\.", h["url"])][:5] for l, s in zip(lists, sites)]
     return [h for group in zip_longest(*lists) for h in group if h]
@@ -293,7 +297,8 @@ def family(title):
 
 def kind_words(query):
     """What someone is said to be: "explorer", "architect"."""
-    return " ".join(re.findall(r"\b(?:\w+(?:er|or|ist|ian|ect)|queen|king|pilot|saint)\b", query)[:3])
+    things = r"(?:riv|tow|wat|lett|numb|pap|cent|theat|aft|ov|und|lat|earli|form|oth|wheth|long|high|larg|old|newer|chapt|pow|comput|ev|nev|quart|summ|wint)er|prior|major|minor|for|or|nor|per|her|project|object|respect|effect|subject"
+    return " ".join(w for w in re.findall(r"\b(?:\w+(?:er|or|ist|ian|ect)|queen|king|pilot|saint)\b", query) if not re.fullmatch(things, w))[:60]
 
 
 async def read_all(fetcher, hits, account, seconds, tell=quiet):
@@ -331,6 +336,13 @@ async def gather(seconds, *jobs):
     finally:
         for t in tasks:
             t.cancel()
+
+
+ASKED_AS = OrderedDict()  # which role a page was found for, so that opening it with the same question shows that role's part
+
+
+def asked_as(url, query):
+    return ASKED_AS.get((canon(url), query))
 
 
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
@@ -372,27 +384,32 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
 
+    listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b|\bDisambiguation pages\b")
+
+    def of_one(h):  # an article about one person, not a list of people who share a name
+        p = h.get("page")
+        return p and not listing.search(p.text[:700] + p.text[-3000:]) and len(re.findall(rf"^- {re.escape(h['title'].split(' (')[0].split()[0])}\b[^\n]*\(", p.text[:3000], re.M)) < 3 and person(p)
+
     # "Birth year of the architect who designed X": X's pages name the person, whose own article has the year.
     if not search_url and (kind := asks_about_someone(query)) and left() > 1:
         who = await asyncio.to_thread(someone, [h["page"] for h in hits if h.get("page")], query, kind)
         if who:
             own = {"url": "https://en.wikipedia.org/wiki/" + quote(who.replace(" ", "_")), "title": who, "snippet": ""}
             await read_all(fetcher, [own], account, min(5, left()))
-            if not (own.get("page") and person(own["page"])) and left() > 2:  # several people share the name, so the question's words choose
+            if not of_one(own) and left() > 2:  # several people share the name, so the question's words choose
                 try:
                     near = [h for h in await wikipedia(fetcher.client, f"{who} {kind_words(query)}", None) if h["title"].startswith(who)]
                 except Exception:
                     near = []
                 await read_all(fetcher, near[:2], account, min(4, left()))
-                own = next((h for h in near[:2] if h.get("page") and person(h["page"])), own)
-            if own.get("page") and person(own["page"]):
+                own = next((h for h in near[:2] if of_one(h)), own)
+            if of_one(own):
                 hits.append(own | {"person": who})
     if not search_url:  # where the site sent us is the page's real address, which is the one to cite
         for h in hits:
             if h.get("page") and urlsplit(h["page"].url).scheme in ("http", "https"):
                 h["url"] = clean(h["page"].url)
         hits = dedupe(hits)
-    listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b|\bDisambiguation pages\b")
     hits = [h for h in hits if not h.get("reference") or h.get("page") and not listing.search(h["page"].text[:700] + h["page"].text[-3000:])]  # a guessed article that could not be opened
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
     hits = same_text(hits)
@@ -465,14 +482,21 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 score += 2 if h.get("date") else 1
                 why.append("The original document.")
             elif maker(h["url"], query):
-                score += .6 if newest else .35
+                score += .6 if newest or role else .35
             if "prize" in h and p:  # the laureate the question describes
                 score += 3 - h["prize"]
             elif h.get("own") and p:
-                score += .4 + .5 * bool(key_lines(p, query))
+                score += (.8 if role else .4) + .5 * bool(key_lines(p, query))
             if h.get("reference") and p:
                 score += (.8 if asked_kinds(query) else .3) * h["reference"] * (.3 if newest else 1)
                 t = max(t, .7)
+        if role and p and not search_url and (h.get("own") or maker(h["url"], query)):
+            # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
+            path = urlsplit(h["url"]).path.lower()
+            if re.search(r"/(?:blogs?|news|whats-new|press|events?|posts?|resources/insights)(?:/|$)", path) or re.match(r"blogs?\.", urlsplit(h["url"]).hostname or ""):
+                score -= .25
+            elif set(words(path.strip("/").rsplit("/", 1)[-1].replace("-", " "))) & set(words(role_topic(role) or "")):
+                score += .5
         if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist
             score -= 1.2
             why.append(replaced[id(h)])
@@ -498,4 +522,10 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             line = best_sentence(p, query + " " + (role or ""), dates) if p and left() > 1 and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
             r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:80]
     await asyncio.to_thread(reasons)
+    if role:
+        for *_, r in out:
+            ASKED_AS[canon(r["url"]), query] = role
+            ASKED_AS.move_to_end((canon(r["url"]), query))
+        while len(ASKED_AS) > 2000:
+            ASKED_AS.popitem(last=False)
     return [r for *_, r in out]

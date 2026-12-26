@@ -55,3 +55,41 @@ def test_what_the_court_decided_is_in_the_first_part():
 
 def test_release_day_may_differ_by_one():
     assert written("2024-12-25", 1).search("Posted 2024-12-24") and not written("2024-12-25").search("Posted 2024-12-24")
+
+
+def test_a_place_is_not_taken_for_the_person_asked_about():
+    from engine.facts import asks_about_someone, someone
+    q = "explorer who gave his name to the longest river in Fooland birth date"
+    p = page("<h1>Rivers of Fooland</h1><p>The coast was named after New World sailors. The Bar River was named for explorer Simon Bar, who followed it to the sea.</p>")
+    assert someone([p], q, asks_about_someone(q)) == "Simon Bar"
+
+
+def test_the_words_that_say_what_someone_is():
+    from engine.search import kind_words
+    assert kind_words("explorer who gave his name to the longest river birth date") == "explorer"
+
+
+def test_a_role_changes_which_part_is_shown():
+    from engine.rank import role_view
+    p = page(f"<h2>Prices</h2><p>{FILL} The minimum charge is 5 USD per month. {FILL}</p><h2>Limits</h2><p>{FILL} The maximum memory is 128 MB for each request. {FILL}</p>", "Acme Jobs")
+    assert "5 USD" in first(p, role_view("Acme Jobs review", "finance")).split("[...]")[0]
+    assert "128 MB" in first(p, role_view("Acme Jobs review", "engineering")).split("[...]")[0]
+    assert role_view("Acme Jobs review", None) == "Acme Jobs review"
+
+
+ROWS = [("physics", 1956, "Ann Lee", "u1", ("Ann Lee", "London United Kingdom", "for the transistor effect", "woman")),
+        ("physics", 1972, "Ann Lee", "u2", ("Ann Lee", "London United Kingdom", "for superconductivity", "woman")),
+        ("physics", 1956, "Bo Chen", "u3", ("Bo Chen", "Amoy China", "for the transistor effect", "man"))]
+
+
+def test_a_laureate_is_found_by_description():
+    assert pick(ROWS, "Nobel physics transistor effect Amoy born laureate")[0][2] == "Bo Chen"
+    assert pick(ROWS, "Ann Lee later Nobel physics superconductivity")[0][1] == 1972
+    assert pick(ROWS, "Nobel physics laureate award year") == []
+
+
+def test_short_ids_open_the_same_part():
+    from server import brief
+    p = page(f"<h2>One</h2><p>{FILL} The pump limit is 40 bar. {FILL}</p><h2>Two</h2><p>{FILL} The pump limit rises to 60 bar. {FILL}</p>")
+    for o in outline(p, "pump limit bar", 6):
+        assert get_slice(p, brief(o["slice_id"])).content == get_slice(p, o["slice_id"]).content

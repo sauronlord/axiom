@@ -268,6 +268,8 @@ async def own_sites(client, query, most=2):
         built = re.sub(rf"^(.*\b(?:{BUILT}))(?: [A-Z][\w.]*)+$", r"\1", rest)
         inside = re.findall(rf"[A-Z][\w'’]*(?: (?:of|the|for|[A-Z][\w'’]*))* (?:Service|Agency|Institute|Foundation|Commission|Administration|Department|Museum|University|Society|Committee|Organi[sz]ation|Association|Authority|Bureau|Council|Center|Centre)\b", rest)
         names += [x for x in (*short, *inside, built, rest) if len(x) > 2]
+        if len(rest.split()) == 3:  # "Google Cloud Run" may have no site of its own, but "Google Cloud" has
+            names.append(rest.rsplit(" ", 1)[0])
     names = list(dict.fromkeys(names))[:12]
     ask = [n for n in names if n not in OWN]
     if ask:
