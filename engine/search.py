@@ -464,12 +464,17 @@ async def gather(seconds, *jobs):
             t.cancel()
 
 
-def on_the_day(url, when, day):
-    """True for a page published when a release came out, by its date or its address: /weblog/2023/apr/03/"""
+def on_the_day(url, when, day, text=""):
+    """How surely a page was published when a release came out: 2 by its date or its address (/weblog/2023/apr/03/), 1 by the day at its top, 0 otherwise.
+    What people write in a tracker or a forum that day is no announcement."""
+    if re.search(r"/(?:issues?|discussions?|pulls?|comments?|threads?|questions|topics?|t|r)/|//(?:forums?|discuss|community|groups)\.", url, re.I):
+        return 0
     if when and abs((dt.date.fromisoformat(when) - dt.date.fromisoformat(day)).days) <= 3:
-        return True
+        return 2
     y, m, d = day.split("-")
-    return bool(re.search(rf"/{y}[/-](?:{m}|{int(m)}|{MONTH_NAMES[int(m) - 1][:3]}\w*)[/-](?:{d}|{int(d)})(?!\d)", url, re.I))
+    if re.search(rf"/{y}[/-](?:{m}|{int(m)}|{MONTH_NAMES[int(m) - 1][:3]}\w*)[/-](?:{d}|{int(d)})(?!\d)", url, re.I):
+        return 2
+    return int(bool(written(day).search(text[:700])))
 
 
 def telling(out, query, most=6):
@@ -719,7 +724,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     for h in hits:
         if h.get("release") and h.get("page") and written(h["release"][1], 1).search(h["page"].text[:200_000]):
             r = h["release"]
-            if r not in announced or on_the_day(h["url"], h["when"], r[1]) > on_the_day(announced[r]["url"], announced[r]["when"], r[1]):
+            day_of = lambda x: on_the_day(x["url"], x["when"], r[1], x["page"].text)
+            if r not in announced or day_of(h) > day_of(announced[r]):
                 announced[r] = h
     out, told = [], set()
     for i, h in enumerate(hits):

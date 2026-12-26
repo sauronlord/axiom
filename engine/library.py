@@ -11,6 +11,7 @@ import time
 import logging
 from urllib.parse import quote, urlsplit
 
+import httpx
 from bs4 import BeautifulSoup
 
 from .page import parse_date
@@ -295,8 +296,14 @@ OWN = {}
 QUEUE = weakref.WeakKeyDictionary()  # one short queue for each event loop
 
 
+RESTING = {}  # services that turned us away: asking again at once only prolongs it
+
+
 async def polite(client, url, tries=3, **ask):
     """Asks a public service, a few requests at a time and again after a pause: Wikimedia and the SEC refuse a caller who sends many at once."""
+    host = urlsplit(url).hostname
+    if RESTING.get(host, 0) > time.monotonic():
+        raise httpx.HTTPError(f"{host} asked for a pause")
     room = QUEUE.setdefault(asyncio.get_running_loop(), {}).setdefault("sec.gov" in url, asyncio.Semaphore(5 if "sec.gov" in url else 2))
     for n in range(tries):
         async with room:
@@ -307,7 +314,9 @@ async def polite(client, url, tries=3, **ask):
         wait = r.headers.get("retry-after", "")
         await asyncio.sleep(min(3, max(1, int(wait))) if wait.isdigit() else .7 * (n + 1))
     if r.status_code >= 400:
-        log.warning("%s refused a lookup: HTTP %s", urlsplit(url).hostname, r.status_code)
+        log.warning("%s refused a lookup: HTTP %s", host, r.status_code)
+        if r.status_code == 429:
+            RESTING[host] = time.monotonic() + 15
     r.raise_for_status()
     return r
 
@@ -339,28 +348,50 @@ async def own_sites(client, query, most=2, tries=3):
         built = re.sub(rf"^(.*\b(?:{BUILT}))(?: [A-Z][\w.]*)+$", r"\1", rest)
         inside = re.findall(rf"[A-Z][\w'’]*(?: (?:of|the|for|[A-Z][\w'’]*))* (?:Service|Agency|Institute|Foundation|Commission|Administration|Department|Museum|University|Society|Committee|Organi[sz]ation|Association|Authority|Bureau|Council|Center|Centre)\b", rest)
         names += [x for x in (*short, *inside, built, rest) if len(x) > 2]
+        if len(ws := rest.split()) > 3 and inside:  # two names run together: "Statue of Liberty National Park Service"
+            names += [" ".join(ws[k:]) for k in range(1, len(ws) - 1) if ws[k][0].isupper()] + [" ".join(ws[:k]) for k in range(len(ws) - 1, 1, -1) if ws[k - 1][0].isupper()]
         if len(rest.split()) == 3:  # "Google Cloud Run" may have no site of its own, but "Google Cloud" has
             names.append(rest.rsplit(" ", 1)[0])
-    names = list(dict.fromkeys(names))[:12]
+    names = list(dict.fromkeys(names))[:20]
     ask = [n for n in names if n not in OWN]
     if ask:
-        # Wikipedia knows that "IANA" is the Internet Assigned Numbers Authority. Wikidata on its own does not.
-        r = await polite(client, "https://en.wikipedia.org/w/api.php", tries=tries, timeout=4, params={"action": "query", "titles": "|".join(ask), "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item", "format": "json", "formatversion": 2})
-        q = r.json().get("query", {})
-        leads = {x["from"]: x["to"] for x in q.get("normalized", []) + q.get("redirects", []) if not x.get("tofragment")}
-        item = {x["title"]: x["pageprops"]["wikibase_item"] for x in q.get("pages", []) if x.get("pageprops", {}).get("wikibase_item")}
-        full = {n: item.get(leads.get(leads.get(n, n), leads.get(n, n))) for n in ask}
-        known = {}
-        if ids := list(dict.fromkeys(i for i in full.values() if i)):
-            r = await polite(client, "https://www.wikidata.org/w/api.php", tries=tries, timeout=4, params={"action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"})
-            known = r.json().get("entities", {})
         if len(OWN) > 2000:
             OWN.clear()
-        for n in ask:
-            claims = known.get(full[n], {}).get("claims", {}).get("P856", [])
-            claims = sorted((c for c in claims if c["rank"] != "deprecated"), key=lambda c: c["rank"] != "preferred")
+
+        def note(n, claims):
+            claims = sorted((c for c in claims.get("P856", []) if c["rank"] != "deprecated"), key=lambda c: c["rank"] != "preferred")
             url = next((v for c in claims if (v := c["mainsnak"].get("datavalue", {}).get("value"))), "")
             OWN[n] = (urlsplit(url).hostname or "").removeprefix("www.")
+        # One question to Wikidata settles the names that are written like the title of an article.
+        titled = {}
+        try:
+            r = await polite(client, "https://www.wikidata.org/w/api.php", tries=tries, timeout=4, params={"action": "wbgetentities", "sites": "enwiki", "titles": "|".join(ask), "props": "claims|sitelinks", "sitefilter": "enwiki", "format": "json"})
+            titled = {x["sitelinks"]["enwiki"]["title"]: x.get("claims", {}) for x in r.json().get("entities", {}).values() if x.get("sitelinks", {}).get("enwiki")}
+        except httpx.HTTPError:
+            pass  # it is in the log
+        for n in ask:
+            if n in titled:
+                note(n, titled[n])
+        ask = [n for n in ask if n not in titled]
+    if any(OWN.get(n) for n in names):
+        ask = [n for n in ask if n.isupper()]
+    if ask:
+        # Wikipedia knows that "IANA" is the Internet Assigned Numbers Authority. Wikidata on its own does not.
+        # It turns away a caller who asks often, and then what is known already has to do.
+        try:
+            r = await polite(client, "https://en.wikipedia.org/w/api.php", tries=tries, timeout=4, params={"action": "query", "titles": "|".join(ask), "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item", "format": "json", "formatversion": 2})
+            q = r.json().get("query", {})
+            leads = {x["from"]: x["to"] for x in q.get("normalized", []) + q.get("redirects", []) if not x.get("tofragment")}
+            item = {x["title"]: x["pageprops"]["wikibase_item"] for x in q.get("pages", []) if x.get("pageprops", {}).get("wikibase_item")}
+            full = {n: item.get(leads.get(leads.get(n, n), leads.get(n, n))) for n in ask}
+            known = {}
+            if ids := list(dict.fromkeys(i for i in full.values() if i)):
+                r = await polite(client, "https://www.wikidata.org/w/api.php", tries=tries, timeout=4, params={"action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"})
+                known = r.json().get("entities", {})
+            for n in ask:
+                note(n, known.get(full[n], {}).get("claims", {}))
+        except httpx.HTTPError:
+            pass  # it is in the log
     return list(dict.fromkeys(OWN[n] for n in names if OWN.get(n)))[:most]
 
 

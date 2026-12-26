@@ -94,3 +94,53 @@ def test_the_announcement_made_on_the_day_goes_before_release_notes_and_their_co
     got = asyncio.run(search.find(Fetcher(), "previous to latest LTS series of Quill as of December 31, 2025 official release notes"))
     assert got[0]["url"] == news.url and got[0]["date"] == "2023-04-03"
     assert sum("/releases/4.2" in r["url"] for r in got) == 1
+
+
+def test_an_issue_written_on_the_day_is_no_announcement():
+    day = "2025-02-11"
+    assert search.on_the_day("https://github.com/quill/quill/issues/71", day, day, "February 11, 2025") == 0
+    assert search.on_the_day("https://quill.test/blog/quill1.24", None, day, "Ada Orr, for the Quill team\n11 February 2025\nToday we release Quill 1.24") == 1
+    assert search.on_the_day("https://quill.test/news/x", "2025-02-12", day) == 2 and search.on_the_day("https://quill.test/2025/02/11/x", None, day) == 2
+
+
+def test_official_sites_are_found_when_wikipedia_turns_us_away():
+    import httpx
+    import engine.library as lib
+    asked = []
+
+    async def answer(client, url, **k):
+        asked.append(url)
+        if "wikipedia" in url:
+            raise httpx.HTTPError("too many requests")
+        claim = {"P856": [{"rank": "normal", "mainsnak": {"datavalue": {"value": "https://www.orrmuseum.test/visit"}}}]}
+        data = {"entities": {"Q5": {"sitelinks": {"enwiki": {"title": "Orr Museum"}}, "claims": claim}, "-1": {"missing": ""}}}
+        return type("Reply", (), {"json": lambda self: data})()
+    old, lib.polite = lib.polite, answer
+    try:
+        assert asyncio.run(lib.own_sites(None, "Orr Museum opening hours")) == ["orrmuseum.test"]
+        assert asyncio.run(lib.own_sites(None, "Quxley Tower ZQX")) == [] and any("wikipedia" in u for u in asked)
+        lib.OWN.clear()
+        assert asyncio.run(lib.own_sites(None, "Tower of Quxley Orr Museum")) == ["orrmuseum.test"]  # two names run together
+    finally:
+        lib.polite = old
+        lib.OWN.clear()
+
+
+def test_a_service_that_turns_us_away_is_left_alone_for_a_while():
+    import httpx
+    from engine import library as lib
+    calls = []
+
+    class Busy:
+        async def get(self, url, **k):
+            calls.append(url)
+            return httpx.Response(429, request=httpx.Request("GET", url))
+    try:
+        for _ in range(3):
+            with pytest.raises(httpx.HTTPError):
+                asyncio.run(lib.polite(Busy(), "https://lookup.test/api", tries=1))
+        assert len(calls) == 1
+        assert asyncio.run(lib.own_sites(Busy(), "Orr Museum opening hours", tries=1)) == []
+    finally:
+        lib.RESTING.clear()
+        lib.OWN.clear()
