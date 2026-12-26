@@ -49,7 +49,7 @@ def pick(rows, query, most=2):
         rows = [r for r in rows if not r[4][3].startswith("organisation")]
     years = {int(y) for y in re.findall(r"\b(?:19|20)\d\d\b", query)}
     general = set(words("Nobel prize prizes laureate co-laureate co laureates award awarded year date birth born first discovery work discoveries "
-                        "who which physics chemistry medicine physiology literature peace economics sciences facts later previous joint shared recipient"))
+                        "who which physics chemistry medicine physiology literature peace economics sciences facts later previous joint shared recipient founder founded"))
     q = [w for w in words(query) if w not in general and not w.isdigit()]
     if not rows or not q:
         return []
@@ -57,9 +57,13 @@ def pick(rows, query, most=2):
     earliest = bool(re.search(r"\bfirst (?:ever )?Nobel\b|\b(?:very )?first \w+ (?:Nobel|prize)|\binaugural\b", query, re.I))
     docs = [[(words(n), 3), (words(w), 2), (words(m), 1.5), (words(s), .4)] for *_, (n, w, m, s) in rows]
     scored = []
+    named = [set(words(m[0])) - general for m in re.finditer(r"[A-Z][\w'’\-]+(?: (?:of |the )*[A-Z][\w'’\-]+)+", re.sub(r"\bNobel(?: \w+)? Prize\b|\bNobel\b", ";", query))]
     for r, fields, sc in zip(rows, docs, bm25(q, docs)):
         have = {w for ws, _ in fields for w in ws}
         hits = {w for w in q if w in have}
+        for name in named:  # "green" in a citation says nothing about the Green Belt Movement
+            if len(name) > 1 and not name <= have and not name & set(fields[0][0]):
+                hits -= name - set(fields[1][0])  # though "Green Belt Movement Kenya" does name her country
         telling = {w for ws, _ in fields[:3] for w in ws} & hits
         if telling:
             sc *= .3 + len(hits) / len(set(q))

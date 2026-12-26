@@ -15,7 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .facts import asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
-from .library import MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
+from .library import OWNER, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
 from .rank import ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
@@ -234,7 +234,7 @@ async def announcements(client, query):
     name, site, wanted = await releases(client, query)
     if not name:
         return []
-    ours = lambda u: maker(u, name) or bool(site) and ("." + (urlsplit(u).hostname or "")).endswith("." + site)
+    ours = lambda u: maker(u, name) or bool(OWNER.get(name)) and maker(u, OWNER[name]) or bool(site) and ("." + (urlsplit(u).hostname or "")).endswith("." + site)
     early = re.compile(r"\d(?:rc|a|b)\d|release candidate|\b(?:alpha|beta|preview)\b|-(?:rc|beta|alpha)", re.I)
     only = f" site:{site}" if site else ""
 
@@ -400,8 +400,15 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             hits = [h for h in hits if not (foreign(h["url"]) and (h.get("own") or maker(h["url"], query)))]  # the same page in another language
     certain = sum(bool(h.get("original")) for h in hits)
     hits = dedupe(hits)[:certain + 5 if certain else CANDIDATES]  # with the document itself in hand, a few others are enough
-    tell("reading", len(hits))
-    await read_all(fetcher, hits, account, min(seconds or READ_SECONDS, left()), tell)
+    if sure := [h for h in hits if h.get("original") and h.get("date")] if ASKS_TABLE.search(query) and not role else []:
+        # The company's own report answers a question about its accounts. Other pages are long too, and are only read when it cannot be.
+        tell("reading", len(sure))
+        await read_all(fetcher, sure, account, min(seconds or READ_SECONDS, left()), tell)
+        if any(h.get("page") and h["page"].slices for h in sure):
+            hits = sure
+    if hits is not sure:
+        tell("reading", len(hits))
+        await read_all(fetcher, [h for h in hits if not h.get("page")], account, min(seconds or READ_SECONDS, left()), tell)
 
     # A replaced page points at the current one, which search may have missed.
     known = {canon(h["url"]) for h in hits}
@@ -412,9 +419,11 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
 
     listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b|\bDisambiguation pages\b")
 
-    def of_one(h):  # an article about one person, not a list of people who share a name
+    about = [n for n in phrases(query) if " " in n] or phrases(query)
+
+    def of_one(h):  # an article about one person, who has to do with the thing asked about, not a list of people who share a name
         p = h.get("page")
-        return p and not listing.search(p.text[:700] + p.text[-3000:]) and len(re.findall(rf"^- {re.escape(h['title'].split(' (')[0].split()[0])}\b[^\n]*\(", p.text[:3000], re.M)) < 3 and person(p)
+        return p and any(n.lower() in p.text.lower() for n in about) and not listing.search(p.text[:700] + p.text[-3000:]) and len(re.findall(rf"^- {re.escape(h['title'].split(' (')[0].split()[0])}\b[^\n]*\(", p.text[:3000], re.M)) < 3 and person(p)
 
     # "Birth year of the architect who designed X": X's pages name the person, whose own article has the year.
     if not search_url and (kind := asks_about_someone(query)) and left() > 1:
@@ -424,13 +433,14 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             await read_all(fetcher, [own], account, min(5, left()))
             if not of_one(own) and left() > 2:  # several people share the name, so the question's words choose
                 try:
-                    near = [h for h in await wikipedia(fetcher.client, f"{who} {kind_words(query)}", None) if h["title"].startswith(who)]
+                    near = [h for h in await asyncio.wait_for(wikipedia(fetcher.client, f'intitle:"{who}" {about[0] if about else ""}', None), 4) if who.lower() in h["title"].lower()]
                 except Exception:
                     near = []
-                await read_all(fetcher, near[:2], account, min(4, left()))
-                own = next((h for h in near[:2] if of_one(h)), own)
+                await read_all(fetcher, near[:3], account, min(4, left()))
+                own = next((h for h in near[:3] if of_one(h)), own)
             if of_one(own):
-                hits.append(own | {"person": who})
+                same = own["page"].url if urlsplit(own["page"].url).scheme in ("http", "https") else own["url"]
+                hits = [h for h in hits if same not in (h["url"], h["page"].url if h.get("page") else "")] + [own | {"person": who}]
     if not search_url:  # where the site sent us is the page's real address, which is the one to cite
         for h in hits:
             if h.get("page") and urlsplit(h["page"].url).scheme in ("http", "https"):

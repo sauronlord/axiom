@@ -179,6 +179,11 @@ def encyclopedia(query):
                 guesses.append((f"{t} census", 3))
         for g, k in guesses:
             best[g] = max(k, best.get(g, 0))
+    whole = [n for n in phrases(query) if not re.search(r"\d", n)]
+    if len(whole) == 2 and min(len(n.split()) for n in whole) == 1 and not keys:  # "Oxford ... University College" is listed as "University College, Oxford"
+        place, thing = sorted(whole, key=lambda n: len(n.split()))
+        if re.search(rf"\b(?:{BUILT}|College|School|Church|Abbey|Hall|Hospital|Market|Station|Park|Square)$", thing) and place not in thing:
+            best[f"{thing}, {place}"] = 1.6
     for g in best:  # "the longest river within British Columbia" is not about British Columbia
         if re.search(rf"\b(?:in|within|near|between|across|inside|outside) (?:the )?{re.escape(g)}\b", query) and not keys:
             best[g] *= .3
@@ -329,6 +334,31 @@ async def release_dates(client, query, seconds=2):
         return []
 
 
+OWNER = {}
+
+
+async def packaged(client, query):
+    """The same for software the calendar does not list, from the npm and PyPI records of when each version was published."""
+    for name in [n for n in phrases(re.split(r"\bas of\b", query)[0]) if len(n.split()) <= 2][:2]:
+        for system in ("npm", "pypi"):
+            r = await client.get(f"https://api.deps.dev/v3/systems/{system}/packages/{quote(name.lower().replace(' ', '-'), safe='')}", timeout=5)
+            if r.status_code != 200:
+                continue
+            lines = {}
+            for v in r.json().get("versions", []):
+                m = re.fullmatch(r"(\d+\.\d+)\.\d+", v["versionKey"]["version"])  # stable ones only
+                if m and v.get("publishedAt"):
+                    lines[m[1]] = min(lines.get(m[1], "9"), v["publishedAt"][:10])
+                    some = v["versionKey"]["version"]
+            if len(lines) >= 8:  # a small package that happens to have the name is not what was meant
+                site = next((s for s in await own_sites(client, name)), None)
+                r = await client.get(f"{r.url}/versions/{some}", timeout=5)  # its code lives with whoever makes it: github.com/microsoft/TypeScript
+                repo = next((x["url"] for x in r.json().get("links", []) if x.get("label") == "SOURCE_REPO"), "") if r.status_code == 200 else ""
+                OWNER[name] = (re.search(r"git(?:hub|lab)\.com[/:]([\w\-]+)/", repo) or ["", ""])[1].title()
+                return name, site, [(c, d) for c, d, _ in pick_releases([{"name": c, "releaseDate": d} for c, d in lines.items()], query, as_of(query))]
+    return None
+
+
 async def look_up_releases(client, query):
     """Which releases a question is about, and the maker's site, from the public calendar at endoflife.date.
 
@@ -345,6 +375,6 @@ async def look_up_releases(client, query):
         products.update(dict.fromkeys(await get("all.json")))
     found = which_product(query, products)
     if not found:
-        return none
+        return await packaged(client, query) or none
     product = (await get(f"v1/products/{found[0]}"))["result"]
     return found[1], makers_site(product), [(cycle, day) for cycle, day, _ in pick_releases(product["releases"], query, as_of(query))]

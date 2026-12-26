@@ -183,15 +183,21 @@ def key_lines(page, query, dates=()):
 PERSON = r"((?:[A-Z][\w'’\-]*\.?|[A-Z]\.(?: ?[A-Z]\.)*)(?: (?:(?:de|van|von|da|di|del|la|le|der|den|bin|ibn) ){0,2}(?:[A-Z][\w'’\-]+|[A-Z]\.)){1,3})"
 WHO = {
     "name": [rf"\b(?:named|name) (?:\w+ )?(?:after|for|in hono[u]?r of|from|comes from)\b[^.;\n]{{0,90}}?\b{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:\w+ )?gave (?:the \w+ |it )?(?:his|her|its) name"],
+    "make": [rf"\b(?:invented|created|founded|established|built|composed|written|painted|discovered) (?:\w+ ){{0,3}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Inventors?|Creators?|Founders?|Founded by|Discovered by|Composers?|Artists?) \| {PERSON}", rf"\b(?:inventor|creator|founder|composer|discoverer) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:inventor|creator|founder)|(?:invented|founded|discovered) (?:the|it))"],
     "design": [rf"\b(?:designed|design) (?:\w+ ){{0,2}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Architects?|Architect\(s\)|Designers?|Designed by) \| {PERSON}", rf"\b(?:architect|designer) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:architect|designer)|designed (?:the|it))"],
 }
+
+
+# "Dr. Parker" and "Scotsman Alexander Mackenzie": what stands before the name is not part of it
+TITLED = re.compile(r"^(?:(?:Dr|Mr|Mrs|Ms|Prof|Professor|Sir|Dame|Lord|Lady|Captain|Colonel|General|Admiral|President|Rev|[A-Z][a-z]+(?:man|woman|ish|ian|ean))\.? )+(?=[A-Z])")
 
 
 def asks_about_someone(query):
     """The kind of link to a person a question makes when it wants their birth without naming them, or None."""
     if not re.search(r"\bbirth|\bborn\b", query, re.I):
         return None
-    return next((k[0] for k in KINDS if k[0] in WHO and k[1].search(query)), None)
+    made = re.search(r"\b(?:founders?|inventors?|creators?|composers?|painters?|authors?|discoverers?|founded|invented|created|composed|wrote|written|painted|discovered)\b", query, re.I)
+    return next((k[0] for k in KINDS if k[0] in WHO and k[1].search(query)), "make" if made else None)
 
 
 def someone(pages, query, kind):
@@ -205,8 +211,8 @@ def someone(pages, query, kind):
         got = {}
         for n, pattern in enumerate(WHO[kind]):
             for m in re.finditer(pattern, text, re.M):
-                who = re.sub(r"['’]s$", "", m[1]).strip()
-                if set(words(who)) <= asked or re.search(r"\b(?:The|New|World|North|South|East|West|Old|Great|Lake|Sea|Ocean|Island|Islands|Mountain|Mountains|Fort|City|County|Company|Bridge|Tower|Museum|University|Street|River|Park|House|Center|Centre|National|United|American|British|French)\b", who):
+                who = TITLED.sub("", re.sub(r"['’]s$", "", m[1]).strip())
+                if " " not in who or set(words(who)) <= asked or re.search(r"\b(?:The|New|World|North|South|East|West|Old|Great|Lake|Sea|Ocean|Island|Islands|Mountain|Mountains|Fort|City|County|Company|Bridge|Tower|Museum|University|Street|River|Park|House|Center|Centre|National|United|American|British|French)\b", who):
                     continue
                 around = len(asked & set(words(text[max(0, m.start() - 120):m.end() + 60])))
                 got[who] = max(got.get(who, 0), 1 + .1 * around ** 2)
