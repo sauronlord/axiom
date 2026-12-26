@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
@@ -173,6 +174,12 @@ def hides(st):
     return None
 
 
+@lru_cache(5000)
+def hidden_by(style):
+    """The same few styles stand on tens of thousands of cells in a company's report."""
+    return hides(_css(style))
+
+
 def drop_hidden(soup, page):
     marks = []
     for style in soup.find_all("style"):
@@ -186,7 +193,7 @@ def drop_hidden(soup, page):
                 except Exception:
                     pass
     for e in soup.find_all(style=True):
-        if how := hides(_css(e["style"])):
+        if how := hidden_by(e["style"]):
             marks.append((e, how))
     marks += [(e, "soft") for e in soup.find_all(hidden=True)]
     marks += [(e, "sr") for e in soup.find_all(class_=SR)]
@@ -265,7 +272,7 @@ def table_md(t):
                     continue
                 break
             val = squash(cell.get_text(" ")).replace("|", "\\|")
-            if not val and (img := cell.find("img", alt=True)):
+            if not val and (img := next((x for x in cell.descendants if isinstance(x, Tag) and x.name == "img" and x.get("alt") is not None), None)):
                 val = img["alt"]
             wide += str(cell.get("colspan", "")) not in ("", "1")
             n = lambda k: max(1, min(100, int(cell.get(k)) if str(cell.get(k, "")).isdigit() else 1))
@@ -481,6 +488,9 @@ def finish(page):
 
 def parse_html(html, url):
     soup = BeautifulSoup(html, "lxml")
+    start = re.search(r"<body\b", html, re.I) if isinstance(html, str) else re.search(rb"<body\b", html, re.I)
+    top = html[start.start() if start else 0:][:3000]
+    top = top if isinstance(top, str) else top.decode("utf-8", "replace")
     if soup.head and not soup.body:  # a page may leave out <body>, and then all of it is taken for the head
         body = soup.new_tag("body")
         for x in [x for x in soup.head.contents if x.name not in ("title", "meta", "link", "base", "script", "style", "noscript", "template")]:
@@ -488,7 +498,7 @@ def parse_html(html, url):
         soup.head.insert_after(body)
     page = Page(url)
     n_scripts = sum(1 for x in soup.find_all("script") if x.get("src") or "json" not in (x.get("type") or ""))
-    needs_js = bool(re.search(r"(?:enable|requires?|need|turn on) javascript|javascript (?:is )?(?:required|disabled)", str(soup.find_all("noscript")) + str(soup.body)[:3000], re.I))
+    needs_js = bool(re.search(r"(?:enable|requires?|need|turn on) javascript|javascript (?:is )?(?:required|disabled)", str(soup.find_all("noscript")) + top, re.I))
     password = soup.find("input", type="password") is not None
     for c in soup.find_all(string=lambda s: isinstance(s, Comment)):
         c.extract()
