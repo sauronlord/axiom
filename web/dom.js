@@ -13,8 +13,13 @@ export function el(tag, props = {}, ...kids) {
     else if (k in n && k !== "role") n[k] = v;
     else n.setAttribute(k, v);
   }
-  n.append(...kids.filter(k => k !== null && k !== undefined && k !== false));
-  return n;
+  return put(n, ...kids);
+}
+
+/** Puts these in place of what a node holds. Leaves out anything missing, which the browser would print as "undefined". */
+export function put(node, ...kids) {
+  node.replaceChildren(...kids.filter(k => k !== null && k !== undefined && k !== false && k !== ""));
+  return node;
 }
 
 export function icon(name) {
@@ -52,4 +57,4 @@ export function tabs(list, pick) {
 
 export const cells = line => line.replace(/^\| ?| ?\|$/g, "").split(/ ?(?<!\\)\| ?/).map(c => c.replaceAll("\\|", "|").trim());
 export const bare = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-export const tidy = t => t.replace(/\s*\[ ?(?:\d+|[a-z]{1,2}|(?:Nb|R|Note) \d+) ?\]/g, "").replace(/\[\^\d+\]/g, "").replace(/ \)/g, ")").trim();
+export const tidy = t => t.replace(/\s*\[ ?(?:\d+|[a-z]{1,2}|[ivx]+|(?:Nb|R|Note) \d+) ?\]/g, "").replace(/\[\^\d+\]/g, "").replace(/ \)/g, ")").replace(/^[•·] ?/, "").trim();

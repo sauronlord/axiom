@@ -27,6 +27,10 @@ ROLES = [
 
 
 def stem(w):
+    if len(w) == 5 and w.endswith("es") and w[2] not in "sxzh":
+        return w[:-1]  # lakes, pages and bytes match lake, page and byte
+    if len(w) == 6 and w.endswith("ies"):
+        return w[:-3] + "y"  # cities, city
     for s in ("ations", "ation", "ings", "ing", "ies", "ied", "ers", "ed", "es", "er", "ly", "s"):
         if w.endswith(s) and len(w) - len(s) >= 3:
             w = w[:-len(s)]

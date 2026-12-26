@@ -1,5 +1,5 @@
 // The document, laid out from the parts the engine read, with a map of the whole thing beside it.
-import { $, bare, calm, cells, el, tidy } from "./dom.js";
+import { $, bare, calm, cells, el, put, tidy } from "./dom.js";
 
 const page = $("page"), map = $("map"), back = $("back");
 let hit = null, blocks = [], queued = 0;
@@ -21,7 +21,7 @@ function markIn(p, text, wanted) {
   let end = at[n + want.length - 1] + 1;
   while (end < text.length && /[.!?%)"”’]/.test(text[end])) end++;
   const m = el("mark", {}, text.slice(at[n], end));
-  p.replaceChildren(text.slice(0, at[n]), m, text.slice(end));
+  put(p, text.slice(0, at[n]), m, text.slice(end));
   return m;
 }
 
@@ -50,7 +50,7 @@ export function showDocument(d, line) {
   const base = (d.slice.slice_id || "").split("~")[0], titles = {};
   let sheet = null, no = null, last = "", target = null;
   hit = null; blocks = [];
-  page.replaceChildren();
+  put(page);
   const open = n => { sheet = el("div", { class: d.pdf ? "sheet" : "sheet web" }); if (n) sheet.append(el("span", { class: "folio" }, `Page ${n}`)); page.append(sheet); };
   for (const part of d.parts) {
     const n = d.pdf && part.title.match(/^Page (\d+)\b/);
@@ -121,7 +121,7 @@ map.onpointermove = e => { if (e.buttons) go(e); };
 export function showExtract(d, line) {
   const kept = el("pre", {}, d.slice.content);
   markIn(kept, d.slice.content, line);
-  $("cut").replaceChildren(el("div", { class: "sheet web" }, el("p", { class: "tail" }, `Word for word what an agent receives, about ${d.slice_tokens} tokens.`), kept));
+  put($("cut"), el("div", { class: "sheet web" }, el("p", { class: "tail" }, `Word for word what an agent receives, about ${d.slice_tokens} tokens.`), kept));
 }
 
-export function clearDocument() { hit = null; blocks = []; back.hidden = true; page.replaceChildren(el("div", { class: "sheet web ghost", "aria-hidden": "true" }, ...Array.from({ length: 16 }, () => el("i")))); $("cut").replaceChildren(); draw(); }
+export function clearDocument() { hit = null; blocks = []; back.hidden = true; put(page, el("div", { class: "sheet web ghost", "aria-hidden": "true" }, ...Array.from({ length: 16 }, () => el("i")))); put($("cut")); draw(); }

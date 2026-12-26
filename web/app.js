@@ -1,5 +1,5 @@
 // The search box, and the states of a search: idle, loading, done, none, error.
-import { $, NAME, calm, el, icon, tabs } from "./dom.js";
+import { $, NAME, calm, el, icon, put, tabs } from "./dom.js";
 import { read, showAnswer, showLoading, showMessage, showSavings, showSources, showSteps } from "./answer.js";
 import { clearDocument, jump, showDocument, showExtract } from "./viewer.js";
 import { showSaved } from "./saved.js";
@@ -95,7 +95,7 @@ async function stream(question, signal, onStep) {
 
 function begin(link) {
   state("loading");
-  $("savings").hidden = $("sources").hidden = true; $("notes").replaceChildren(); showTab(0); body.classList.remove("no-doc");
+  $("savings").hidden = $("sources").hidden = true; put($("notes")); showTab(0); body.classList.remove("no-doc");
   $("doc").textContent = link ? "Opening document" : "The source opens here"; $("host").textContent = link.replace(/^https?:\/\//, "");
   $("kind").setAttribute("href", /pdf/i.test(link) ? "#i-pdf" : "#i-web");
   clearDocument();
@@ -131,7 +131,7 @@ async function search(question, link, back = false) {
 // ---------- results ----------
 const small = () => innerWidth < 1180;
 const toViewer = () => { if (small()) $("viewer").scrollIntoView({ behavior: calm.matches ? "instant" : "smooth" }); };
-const notes = list => $("notes").replaceChildren(...list.map(t => el("p", {}, icon("alert"), el("span", {}, t))));
+const notes = list => put($("notes"), ...list.map(t => el("p", {}, icon("alert"), el("span", {}, t))));
 
 /** Fills the document side and returns what the marked passage says. */
 function openDocument(d, question, found) {
@@ -158,7 +158,7 @@ function showOne(d, question) {
     $("savings").hidden = true;
     showMessage(card, {
       name: "search", title: d.missing.length ? `This document never mentions ${d.missing.join(" or ")}` : "No answer in this document",
-      text: d.missing.length ? "So there is nothing to quote. Check the name, or search the whole web instead." : "None of its lines match your question. Try the words the document itself would use.",
+      text: d.missing.length ? "So there is nothing to quote. Check the name, or search the whole web instead." : `${NAME} found no line that clearly answers this, so it won't guess. Try other words, or look at the closest section.`,
       acts: [["Search the web instead", () => go(question)], ["Show the closest section", () => { jump(target); toViewer(); }]],
     });
   }

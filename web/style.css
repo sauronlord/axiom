@@ -266,8 +266,8 @@ tr.hit td { background: var(--lit); color: var(--on-lit); font-weight: 500; }
 .now dl > div { max-width: 190px; }
 .now dt { color: var(--ink-3); font-size: 13px; line-height: 1.4; }
 .say { max-width: 56ch; color: var(--ink-2); font-size: 16px; line-height: 1.6; }
-.scores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.scores article { padding: 32px; }
+.scores { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.scores article { padding: 32px 24px; }
 .scores article + article { border-left: 1px solid var(--line); }
 .scores strong { font-size: 52px; line-height: 1; letter-spacing: -.04em; font-weight: 590; }
 .scores strong span { color: var(--ink-3); font-size: 26px; letter-spacing: -.02em; }
@@ -288,7 +288,8 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; padding
   aside { order: 2; padding: 20px 12px; border-right: 0; border-top: 1px solid var(--line); }
   aside ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .scores article:nth-child(3) { border-left: 0; }
+  .scores article:nth-child(odd) { border-left: 0; }
+  .scores article:last-child { grid-column: 1 / -1; }
   .scores article:nth-child(n+3) { border-top: 1px solid var(--line); }
   .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 130px 36px; gap: 20px; padding-inline: 24px; }
   .line .from { grid-column: 1; grid-row: 2; padding-left: 28px; }
@@ -359,7 +360,7 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; padding
   .pane pre { max-height: 380px; }
   .handles article, .handles article:nth-child(-n+2), .handles article:last-child { grid-column: span 6; padding: 24px 16px; }
   .scores { grid-template-columns: minmax(0, 1fr); }
-  .scores article { padding: 24px 16px; }
+  .scores article { padding: 24px 16px; grid-column: auto; }
   .scores article + article { border-left: 0; border-top: 1px solid var(--line); }
   .limits ul { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .end { flex-direction: column; align-items: flex-start; padding-block: 96px; }
@@ -369,3 +370,4 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; padding
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.why { margin-top: 6px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
