@@ -402,7 +402,8 @@ def finish(page):
 def parse_html(html, url):
     soup = BeautifulSoup(html, "lxml")
     page = Page(url)
-    n_scripts = len(soup.find_all("script", src=True))
+    n_scripts = sum(1 for x in soup.find_all("script") if x.get("src") or "json" not in (x.get("type") or ""))
+    needs_js = bool(re.search(r"(?:enable|requires?|need|turn on) javascript|javascript (?:is )?(?:required|disabled)", str(soup.find_all("noscript")) + str(soup.body)[:3000], re.I))
     password = soup.find("input", type="password") is not None
     for c in soup.find_all(string=lambda s: isinstance(s, Comment)):
         c.extract()
@@ -425,10 +426,14 @@ def parse_html(html, url):
     size = len(squash(text))
     if WALL.search(text) and (password or size < 1500) or password and size < 300:
         page.warn("login_required", "Some or all of this page needs a sign-in, so its content may be missing.")
-    elif size < 200 and n_scripts and not page.slices or size < 60 and n_scripts:
+    main = sum(len(x.content) for x in page.slices if x.title not in ("Navigation", "Footer", "Sidebar"))
+    shell = n_scripts > 0 and (main < 60 or needs_js and main < 600)
+    if shell:
         page.warn("partial", "This page is built by scripts in a browser, so its content could not be read.")
     low = text.lower()
     page.signals = {
+        "thin": shell or n_scripts > 0 and main < 300,  # worth a look in a real browser
+        "size": main,
         "affiliate": len(re.findall(r"affiliate links?|affiliate disclosure|sponsored (?:post|content|by)|we (?:may )?earn (?:a |an )?(?:small )?(?:affiliate )?commission|promo code|coupon code", low)),
         "tested": len(re.findall(r"\b(?:we|i) (?:measured|tested|benchmarked|ran|timed|compared)\b|\bmethodology\b|\bp9[59]\b|\braw (?:data|results)\b", low)),
         "user": len(re.findall(r"\b(?:reviewed by|verified purchase|user review|posted by)\b", low)),

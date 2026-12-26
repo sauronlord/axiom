@@ -12,6 +12,7 @@ It focuses on three blockers:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/playwright install --only-shell chromium
 python3 server.py --port 8787
 ```
 
@@ -26,12 +27,17 @@ Put `TAVILY_API_KEY=...` in `.env` (never committed) to lift Tavily's low no-key
 .venv/bin/python bench/measure.py 8787 holdout  # pages never used for tuning
 ```
 
+## Practice run
+
+`bash practice.sh` asks for a name and the team pass (hidden, never saved), then plays one of the 20 practice runs.
+
 ## Layout
 
 | File | Job |
 | --- | --- |
 | `server.py` | The three endpoints, limits and errors |
 | `engine/fetch.py` | Fetching, sign-in, private-address blocking |
+| `engine/browser.py` | Headless browser for script-built pages |
 | `engine/page.py` | Slicing, dates, hidden text, outdated notices |
 | `engine/safety.py` | Spotting orders aimed at an AI |
 | `engine/rank.py` | Matching, roles, trust |
@@ -39,6 +45,6 @@ Put `TAVILY_API_KEY=...` in `.env` (never committed) to lift Tavily's low no-key
 
 ## Known limits
 
-- Pages that need a browser to load are reported as `partial`, not read. Playwright is the planned next step.
+- Pages that need a browser are opened in headless Chromium only when a plain fetch finds almost nothing. That adds a few seconds.
 - Orders are spotted by wording patterns, mostly in English, so new phrasings can get through. Agents should still treat page text as data.
 - Token counts are estimates (4 characters per token).

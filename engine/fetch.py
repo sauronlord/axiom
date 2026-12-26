@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -14,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from .page import Page, parse_html, parse_pdf, parse_text
 
+log = logging.getLogger("engine")
 MAX_BYTES = 40_000_000
 TTL = 300
 AGENT = "Mozilla/5.0 (compatible; agent-search/1)"
@@ -50,13 +52,15 @@ def origin(url):
 
 class Fetcher:
     def __init__(self):
-        self.cache, self.jars, self.locks = {}, {}, {}
+        from .browser import Browser
+        self.cache, self.jars, self.locks, self.interim, self.browser = {}, {}, {}, {}, Browser()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), headers={
             "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,application/pdf,text/markdown,*/*;q=0.5",
             "Accept-Language": "en"}, limits=httpx.Limits(max_connections=60))
 
     async def close(self):
         await self.client.aclose()
+        await self.browser.close()
 
     async def raw(self, url, account=None, method="GET", data=None, jar=None):
         """Follows redirects by hand so every hop is checked and cookies stay on their origin."""
@@ -128,6 +132,7 @@ class Fetcher:
         hit = self.cache.get(key)
         if hit and time.monotonic() - hit[0] < TTL:
             return hit[1]
+        began = time.monotonic()
         try:
             jar = None
             if account and origin(url) == origin(account["login_url"] or url):
@@ -140,6 +145,13 @@ class Fetcher:
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
         page = await asyncio.to_thread(self.parse, final, ctype, body, enc)
+        if page.signals.get("thin") and status < 400 and (left := min(8, 17 - (time.monotonic() - began))) > 2:
+            self.interim[key] = page  # used if the caller runs out of time first
+            try:
+                page = await self.rendered(final, page, account, jar, left)
+            finally:
+                if not asyncio.current_task().cancelling():
+                    self.interim.pop(key, None)
         if status in (401, 407):
             page.warn("login_required", f"The site asked for a sign-in (HTTP {status}).")
         elif status >= 400:
@@ -152,6 +164,26 @@ class Fetcher:
             if len(self.cache) > 400:
                 self.cache.pop(next(iter(self.cache)))
             self.cache[key] = (time.monotonic(), page)
+        return page
+
+    async def rendered(self, url, plain, account, jar, seconds):
+        cookies = {}
+        if account and origin(url) == origin(account["login_url"] or url):
+            for part in account["cookie"].split(";"):
+                k, eq, v = part.strip().partition("=")
+                if eq:
+                    cookies[k] = v
+            cookies.update(jar or {})
+        try:
+            final, html = await asyncio.wait_for(self.browser.render(url, cookies, seconds, AGENT), seconds + 1)
+            await check_url(final)
+            page = await asyncio.to_thread(parse_html, html, final)
+        except Exception as e:
+            log.warning("browser could not read a page: %s", type(e).__name__)
+            return plain
+        if page.signals["size"] <= plain.signals["size"]:
+            return plain
+        page.warnings = [w for w in page.warnings if w["code"] != "partial"]  # it has now been read in full
         return page
 
     @staticmethod

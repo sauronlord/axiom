@@ -158,6 +158,9 @@ async def read_all(fetcher, hits, account, seconds):
     for t in late:
         t.cancel()
     await asyncio.gather(*late, return_exceptions=True)
+    for t in late:
+        if plain := fetcher.interim.pop(fetcher.key(tasks[t]["url"].split("#")[0], account), None):
+            tasks[t]["page"] = plain
     for t in done:
         if e := t.exception():
             tasks[t]["error"] = getattr(e, "code", "internal")
