@@ -15,6 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .facts import asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
+from .needs import ASK, NEEDS, aside, digest, kind_of, kind_of_page, links_to, names_product
 from .library import OWNER, looked_up, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
@@ -204,9 +205,9 @@ def one_page(url):
 def clean(url):
     """An address without the parts that only tell where a visitor came from."""
     u = urlsplit(url)
-    if not u.query:
+    if not u.query and not u.port:
         return url
-    return urlunsplit((u.scheme, u.netloc, u.path, "&".join(x for x in u.query.split("&") if not re.match(r"(?:utm_\w+|ref|reqsrc|gclid|fbclid)=", x)), ""))
+    return urlunsplit((u.scheme, u.netloc.removesuffix(":443" if u.scheme == "https" else ":80"), u.path, "&".join(x for x in u.query.split("&") if not re.match(r"(?:utm_\w+|ref|reqsrc|gclid|fbclid)=", x)), ""))
 
 
 def dedupe(hits):
@@ -344,6 +345,30 @@ async def first_hand(client, query, topic, days, more=""):
     return [h for group in zip_longest(*lists) for h in group if h]
 
 
+async def maker_pages(client, query, kind, days):
+    """The maker's own pages of the kind a role needs. Which site is the maker's shows in what comes up for the product's documentation,
+    which is quicker than looking it up and also right for a company that was bought by another."""
+    name = max(phrases(subject_of(query)), key=len, default="")
+    if not name:
+        return []
+    docs, sites = await gather(PROVIDER_SECONDS, web_search(client, f"{name} official documentation", None), asyncio.wait_for(own_sites(client, query), 3))
+    sites = makers(name, docs or []) or sites or []
+    lists = await asyncio.gather(*(web_search(client, f"{name} {ask} site:{s}", days) for s in sites[:2] for ask in ASK[kind]))
+    inside = lambda u: next((s for s in sites if ("." + (urlsplit(u).hostname or "")).endswith("." + s)), None)
+    got = dedupe([h | {"own": inside(h["url"])} for group in zip_longest(*lists, docs or []) for h in group if h and inside(h["url"]) and not foreign(h["url"])])
+    rank = lambda h: 2 * kind_of_page(h["url"], kind, query) + names_product(h["url"], h["title"], query) - 2 * aside(h["url"])
+    for h in got:  # what follows the "?" says where a visitor came from, or picks a language: the plain address shows the page as everyone sees it
+        if kind_of_page(h["url"], kind, query):
+            h["url"] = h["url"].split("?")[0].split("#")[0]
+    return dedupe(sorted(got, key=lambda h: -rank(h)))[:9]
+
+
+def region_free(asked, final):
+    """The address asked for when the site only sent us on to its page for our own country: /connect/pricing, not /in/connect/pricing."""
+    a, b = urlsplit(asked), urlsplit(final)
+    return asked if a.netloc == b.netloc and a.path != b.path and re.sub(r"^/(?:[a-z]{2}[-_])?[a-z]{2}(?=/)", "", b.path, flags=re.I).rstrip("/") == a.path.rstrip("/") else final
+
+
 def same_text(hits):
     """Drops a page already in the list under another address."""
     seen, out = set(), []
@@ -413,6 +438,25 @@ async def gather(seconds, *jobs):
             t.cancel()
 
 
+def worth_reading(out):
+    """Without pages whose first part repeats that of a better one, and, once two of the maker's pages are in hand, without other people's."""
+    kept, told, rest, seen = [], [], list(out), set()
+    while rest:  # after the best page, one that meets needs no page so far has met goes before one a little better
+        x = rest.pop(max(range(len(rest)), key=lambda n: rest[n][0] + (.25 * len(set(rest[n][1].get("met") or ()) - seen) if kept else 0)))
+        seen |= set(x[1].get("met") or ())
+        said = set(words(x[1]["part"].content)) if x[1].get("part") else set()
+        if said and any(len(said & t) >= .8 * min(len(said), len(t)) for t in told):
+            continue
+        if kept and x[1].get("own") and aside(x[2]["url"]):
+            continue
+        if sum(bool(y[1].get("own") and y[1].get("part")) for y in kept) > 1 and not (x[1].get("own") and said):
+            continue
+        kept.append(x)
+        told.append(said)
+    full = [x for x in kept if x[1].get("part")]
+    return (full if len(full) > 1 else full + [x for x in kept if not x[1].get("part")][:2 - len(full)])[:3]
+
+
 ASKED_AS = OrderedDict()  # which role a page was found for, so that opening it with the same question shows that role's part
 
 
@@ -422,6 +466,7 @@ def asked_as(url, query):
 
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
     began, newest = time.monotonic(), False
+    work = kind_of(role) if not search_url and phrases(subject_of(query)) else None  # a role whose needs are known, asking about something with a name
     left = lambda: max(.5, 15.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)
@@ -433,13 +478,15 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             hits = [h for group in zip_longest(*lists) for h in group if h]
     else:
         asks = [web_search(fetcher.client, query, max_age_days, tell)]
-        if role:
+        if role and not work:
             asks.append(web_search(fetcher.client, f"{query} for {role}", max_age_days))
         newest = bool(NEWEST.search(query))
-        if topic := role_topic(role):
+        if (topic := role_topic(role)) and not work:
             asks.append(web_search(fetcher.client, f"{subject_of(query)} {topic}", max_age_days))
+        if work:
+            asks.append(web_search(fetcher.client, f"{subject_of(query)} {ASK[work][0]}", max_age_days))
         prize, paper, report, news, own, *lists = await gather(GATHER_SECONDS, laureates(fetcher.client, query), titled(fetcher.client, query), filings(fetcher.client, query), announcements(fetcher.client, query),
-                                                       first_hand(fetcher.client, query, role_topic(role) or "", max_age_days, role_topic(role, 1) or ""), *asks)
+                                                       maker_pages(fetcher.client, query, work, max_age_days) if work else first_hand(fetcher.client, query, role_topic(role) or "", max_age_days, role_topic(role, 1) or ""), *asks)
         lists = [l for l in lists if isinstance(l, list)]
         hits = referenced(query) + (prize or []) + (paper if isinstance(paper, list) else []) + (report if isinstance(report, list) else []) + (news if isinstance(news, list) else [])
         if not hits and not role and not re.search(r"[\"“][^\"“”]{12,}[\"”]", query):
@@ -453,6 +500,9 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 if site := next((s for s in ours if ("." + (urlsplit(h["url"]).hostname or "")).endswith("." + s)), None):
                     h["own"] = site
             hits = [h for h in hits if not (foreign(h["url"]) and (h.get("own") or maker(h["url"], query)))]  # the same page in another language
+            if work and ours and not own and left() > 9:  # the maker is known only now
+                late = await web_search(fetcher.client, f"{subject_of(query)} {ASK[work][0]} site:{sorted(ours)[0]}", max_age_days)
+                hits = [h | {"own": sorted(ours)[0]} for h in late if not foreign(h["url"])] + hits
         if newest and not news:  # the search for the maker's announcement was too slow, but the release it is about may be known
             name, site, wanted = looked_up.get((query, dt.date.today())) or (None, None, [])
             for h in hits if name else []:
@@ -470,6 +520,18 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     if hits is not sure:
         tell("reading", len(hits))
         await read_all(fetcher, [h for h in hits if not h.get("page")], account, min(seconds or READ_SECONDS, left()), tell)
+
+    if work and left() > 4:  # the maker's pages link to its limits or price page, which search may have missed
+        ours = {h["own"] for h in hits if h.get("own")}
+        known = {canon(h["url"]) for h in hits}
+        read = [h["page"] for h in hits if h.get("own") and h.get("page")]
+        near = links_to(read, work, query, ())
+        if work == "engineering" and not any(h.get("own") and h.get("page") and kind_of_page(h["url"], work, query) >= .9 for h in hits):
+            near = near[:2] + links_to(read, "finance", query, ())[:2] + near[2:]  # without a page of limits, the plans say how much each allows
+        near = [u for u in near if canon(u) not in known and not foreign(u) and any(("." + (urlsplit(u).hostname or "")).endswith("." + s) for s in ours)]
+        more = dedupe([{"url": u, "title": "", "snippet": "", "own": next(s for s in ours if ("." + (urlsplit(u).hostname or "")).endswith("." + s))} for u in near[:12]])[:4]
+        await read_all(fetcher, more, account, min(4, left() - 2))
+        hits += [h for h in more if h.get("page")]
 
     # A replaced page points at the current one, which search may have missed.
     known = {canon(h["url"]) for h in hits}
@@ -519,7 +581,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     if not search_url:  # where the site sent us is the page's real address, which is the one to cite
         for h in hits:
             if h.get("page") and urlsplit(h["page"].url).scheme in ("http", "https"):
-                h["url"] = clean(h["page"].url)
+                h["url"] = clean(region_free(h["url"], h["page"].url))
         hits = dedupe(hits)
     hits = [h for h in hits if not h.get("reference") or h.get("page") and not listing.search(h["page"].text[:700] + h["page"].text[-3000:])]  # a guessed article that could not be opened
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
@@ -623,7 +685,15 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         if h.get("own") and p and not role and not search_url and (asked := set(words(query))):
             score += .6 * len(asked & set(words(re.sub(r"[-_/.]", " ", urlsplit(h["url"]).path) + " " + h["name"]))) / len(asked)  # of a body's many pages, the one named like the question
         ours = not role or concerns(h, query)
-        if role and p and not search_url and (h.get("own") or maker(h["url"], query)):
+        if work:  # what its first part would hold decides, and whether it is the maker's page on it for the whole product
+            met, part = digest(p, work) if p and p.slices else ((), None)
+            fits, whose = kind_of_page(h["url"], work, query), names_product(h["url"], h["name"], query)
+            mine = h.get("own") or maker(h["url"], query)
+            score -= .5 * rel[i] / top_rel + .3 * fit[i] / top_fit + .4 * label[i] / top_label  # words matter less here
+            score -= .1 * bool(re.search(r"^/(?:[a-z]{2}-(?!us)[a-z]{2}|in|uk|au|ca|gb)/", urlsplit(h["url"]).path, re.I))  # the page for one country
+            score += (1.2 if mine else .4) * len(met) / len(NEEDS[work]) + (1.8 * fits if mine else 0) - .9 * aside(h["url"]) - (0 if whose else .1 if fits == 1 else .7)
+            h["part"], h["met"] = part, met
+        elif role and p and not search_url and (h.get("own") or maker(h["url"], query)):
             # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
             path = re.sub(r"(?:/index)?\.\w{2,4}$", "", urlsplit(h["url"]).path)
             last = re.sub(r"(?<=[a-z])(?=[A-Z])|[-_]", " ", path.strip("/").rsplit("/", 1)[-1])  # "ServiceQuotas", "security-model"
@@ -633,7 +703,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 # "Amazon S3 quotas" is about all of it, "Amazon S3 Tables quotas" only about a part.
                 part = set(words(last)) - set(role_words(role)) - set(words(query)) - {"index", "overview", "guide", "general", "service", "page"}
                 score += .9 if not part else .3 if len(part) == 1 else .1
-        if role and p and not search_url and not ours:
+        if role and not work and p and not search_url and not ours:
             score -= .5  # "Azure security benchmark" is not about Azure Functions
         if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist
             score -= 1.2
@@ -654,6 +724,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         for x in out:
             best.setdefault(one_page(x[1]["url"]), x)
         out = list(best.values())
+    if work:
+        out = worth_reading(out)
     # A caller reads the first few, so the best page by the organisation itself is among them.
     if (at := next((n for n, x in enumerate(out) if x[1].get("own") and x[1].get("page")), 0)) > 1:
         out.insert(1, out.pop(at))
