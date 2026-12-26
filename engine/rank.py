@@ -414,6 +414,9 @@ MEASURES = [(re.compile(said, re.I), re.compile(rf"(?:\d|\b(?:one|two|three|four
     (r"\b(?:duration|how (?:long|often)|how many (?:minutes|hours|days|weeks|months))\b", f"{WHILE}|{LONG}"))]
 
 
+BESIDES = re.compile(r"(?:in addition to|apart from|aside from|besides|other than|as well as|unlike|instead of) ([^,;:]{4,90}),", re.I)
+
+
 def score_units(page, query):
     """[(score, slice, unit number)] for every unit that shares a word with the query."""
     q = [w for w in words(query) if w not in ASKING] or words(query)
@@ -482,6 +485,8 @@ def score_units(page, query):
         if digits:  # the answer is a number that the question did not already contain
             new = {x.strip(".,") for x in NUM.findall(re.sub(r"\[\d+\]", "", u))} - given
             sc *= 1.3 if any(not (by_year and YEAR.match(x)) for x in new) or COUNT.search(u) else .45
+        if (m := BESIDES.match(u)) and len(qs & set(words(m[1]))) >= 2:
+            sc *= .5  # "In addition to the main conference papers, ..." goes on about others
         if measure:
             sc *= 2.5 if measure.search(u) else .5  # "1 carry-on bag" has a number, but no size
         if u.startswith("[Image:") or CAPTION.match(u) and s.kind != "table":

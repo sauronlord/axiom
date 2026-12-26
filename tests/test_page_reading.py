@@ -84,3 +84,11 @@ def test_a_question_about_a_size_gets_the_line_with_a_measurement():
     p = parse_html("<title>Bags - Quill Air</title><h2>Carry-on allowance</h2><p>Each passenger flying with Quill Air can bring 1 carry-on bag and 1 personal item, and the size limit applies to every carry-on bag.</p>"
                    "<h2>Restrictions</h2><p>Carry-on bags may not exceed 22” x 14” x 9” (56 cm x 35 cm x 23 cm).</p><h2>Liquids</h2><p>Limit liquids in the bag to small bottles.</p>", "https://quill.test/bags")
     assert "22”" in get_slice(p, outline(p, "carry-on bag size limit Quill Air", 3)[0]["slice_id"]).content
+
+
+def test_in_addition_to_a_thing_is_about_other_things():
+    p = parse_html("<title>Proceedings of Quill 2026</title><h2>Program</h2><p>In addition to the main conference papers, the Quill program also includes 4 papers accepted by a journal and 27 papers accepted by another.</p>"
+                   "<h2>Message from the chairs</h2><p>In total, there are 2,296 papers accepted to the main conference and 2,163 accepted to Findings.</p><h2>Venue</h2><p>The conference was held by the sea.</p>", "https://quill.test/p")
+    from engine.rank import rank_all
+    _, s, i = rank_all(p, "Quill proceedings: papers accepted at the main conference")[1][0]
+    assert units(s)[1][i].startswith("In total, there are 2,296")
