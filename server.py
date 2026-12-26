@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from engine.answer import ask, not_yet, read_page, unknown
 from engine.fetch import CALL_SECONDS, LARGE_SECONDS, EngineError, Fetcher
 from engine.page import tokens
-from engine.library import release_dates
+from engine.library import companies, load_products, release_dates
 from engine.rank import best_line, get_slice, missing_names, outline as make_outline, role_view
 from engine.prizes import load as load_prizes
 from engine.search import asked_as, find
@@ -92,8 +92,9 @@ class Open(Call):
 async def life(app):
     app.state.fetcher = Fetcher()
     app.state.fetcher.workers.start()
-    early = asyncio.create_task(load_prizes(app.state.fetcher.client))  # so that the first question about one need not wait
-    early.add_done_callback(lambda t: t.cancelled() or t.exception())
+    early = [asyncio.create_task(load(app.state.fetcher.client)) for load in (load_prizes, companies, load_products)]  # so that the first question about one need not wait
+    for t in early:
+        t.add_done_callback(lambda t: t.cancelled() or t.exception())
     yield
     await app.state.fetcher.close()
 

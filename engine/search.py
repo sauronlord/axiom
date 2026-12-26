@@ -15,7 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .facts import asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
-from .library import OWNER, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
+from .library import OWNER, looked_up, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
 from .rank import asks_column, ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
@@ -398,6 +398,12 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 if site := next((s for s in ours if ("." + (urlsplit(h["url"]).hostname or "")).endswith("." + s)), None):
                     h["own"] = site
             hits = [h for h in hits if not (foreign(h["url"]) and (h.get("own") or maker(h["url"], query)))]  # the same page in another language
+        if newest and not news:  # the search for the maker's announcement was too slow, but the release it is about may be known
+            name, site, wanted = looked_up.get((query, dt.date.today())) or (None, None, [])
+            for h in hits if name else []:
+                host = "." + (urlsplit(h["url"]).hostname or "")
+                if (maker(h["url"], name) or site and host.endswith("." + site)) and (r := next((r for r in wanted if re.search(rf"(?<!\d){re.escape(r[0]).replace(chr(92) + '.', '[._-]?')}(?!\d)", urlsplit(h["url"]).path + " " + h["title"])), None)):
+                    h["release"] = r
     certain = sum(bool(h.get("original")) for h in hits)
     hits = dedupe(hits)[:certain + 5 if certain else CANDIDATES]  # with the document itself in hand, a few others are enough
     if sure := [h for h in hits if h.get("original") and h.get("date")] if ASKS_TABLE.search(query) and not role else []:
@@ -585,6 +591,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         """How many results are worth a reader's time: when the first is the very source asked for, the others only cost more to read."""
         h = out[0][1]
         p = h.get("page")
+        if newest and p and not search_url and not role:
+            return 1 if "history" in told and key_lines(p, query, dates) else 2 if h.get("release") in told else len(out)
         if search_url or role or newest or not p or left() < 4:
             return len(out)
         if "prize" in h:

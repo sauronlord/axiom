@@ -694,7 +694,7 @@ def passages(page, query, scored, direct=False, most=2):
         return [tables(page, scored)]
     if scored and scored[0][1].kind == "section" and not direct:
         best = excerpt(scored, query, room_for(page) + 250 * wide, words(page.title), 6 * wide)
-        whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= .8 * s.tokens), None)
+        whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= (.55 if s.tokens <= 350 else .8) * s.tokens), None)
         if whole:
             return [whole]
         if best:
@@ -769,7 +769,7 @@ def outline(page, query, most, dates=()):
     if (m := WHOLE_SET.search(query)) and (s := next((s for s in page.slices if s.kind == "section" and s.tokens <= 1500 and m[1].lower().rstrip("s") in SUFFIX.sub("", s.title.split(" > ")[-1]).lower()), None)):
         order = [s] + [x for x in order if x is not s]
     # Several rows of a short table are given with the rest of it, and with the notes of a short page: what is left out may be the exception or the suspension.
-    if order and (m := re.match(r"([^~+]+)~\d+(?:\.\d+)+(?:\+|$)", order[0].slice_id)) and (t := next((s for s in page.slices if s.slice_id == m[1]), None)) and t.kind == "table" and t.tokens <= 250:
+    if order and (m := re.match(r"([^~+]+)~\d+(?:\.\d+)+(?:\+|$)", order[0].slice_id)) and (t := next((s for s in page.slices if s.slice_id == m[1]), None)) and t.kind == "table" and t.tokens <= 250 and sum(s.tokens for s in page.slices if SUFFIX.sub("", s.title) not in MINOR) <= 600:
         notes = [s for s in page.slices if s.kind == "section" and SUFFIX.sub("", s.title) not in MINOR and s.tokens >= 8]
         name = order[0].title
         order = [join([t, *notes[:3]]) if notes and sum(s.tokens for s in notes) <= 250 else t] + [s for s in order[1:] if s is not t]

@@ -160,10 +160,16 @@ def phrases(query):
 BUILT = "Bridge|Tower|Museum|Memorial|Monument|Cathedral|Palace|Telescope|Stadium|Castle|Temple|Library|Opera House|Railway|Canal|Dam|Airport|University|Observatory"
 
 
+THINGS = "spacecraft|space probe|probe|rover|lander|satellite|telescope|orbiter|bridge|tower|river|mountain|volcano|island|lake|dam|canal|museum|programming language|earthquake|hurricane"
+BODIES = re.compile(r"(?:[A-Z]{3,}|.*\b(?:Service|Agency|Administration|Department|Ministry|Commission|Bureau|Consortium|Foundation|Authority))$")  # organisations, named beside the thing itself
+
+
 def encyclopedia(query):
     """Articles that may exist about the things a question names, likeliest first. One that does not exist is dropped when it is opened."""
     best, keys = {}, {k.lower() for k in KEYS.findall(query)}
     names = [x for n in phrases(query) for x in dict.fromkeys((n, re.sub(r"(?: (?:[A-Z]{3,}|Inc\.?|National|U\.S\.))+$", "", n), re.sub(rf"^(.*\b(?:{BUILT}))(?: [A-Z][\w.]*)+$", r"\1", n)))]  # "James Webb Space Telescope NASA", "Tower Bridge London"
+    for m in re.finditer(rf"\b([A-Z][\w'’\-]+(?: [A-Z\d][\w'’\-]*){{0,2}}) ({THINGS})\b", query):  # "Galileo spacecraft" is not about Galileo
+        names = [f"{m[1]} {m[2]}"] + [n for n in names if n != m[1]]
     for n in names:
         short = re.search(r"\b(?:19|20)\d\d [A-Z].*", n)  # "Rio 2016 Summer Olympics" is listed as "2016 Summer Olympics"
         moved = re.fullmatch(r"(.+?) ((?:19|20)\d\d)", n)
@@ -178,7 +184,7 @@ def encyclopedia(query):
             if "census" in keys and "census" not in t.lower():
                 guesses.append((f"{t} census", 3))
         for g, k in guesses:
-            best[g] = max(k, best.get(g, 0))
+            best[g] = max(k * (.3 if len(names) > 1 and BODIES.match(g) and not re.match(re.escape(g), query) else 1), best.get(g, 0))
     whole = [n for n in phrases(query) if not re.search(r"\d", n)]
     if len(whole) == 2 and min(len(n.split()) for n in whole) == 1 and not keys:  # "Oxford ... University College" is listed as "University College, Oxford"
         place, thing = sorted(whole, key=lambda n: len(n.split()))
@@ -360,6 +366,13 @@ async def packaged(client, query):
     return None
 
 
+async def load_products(client):
+    if not products:
+        r = await client.get("https://endoflife.date/api/all.json", timeout=5)
+        r.raise_for_status()
+        products.update(dict.fromkeys(r.json()))
+
+
 async def look_up_releases(client, query):
     """Which releases a question is about, and the maker's site, from the public calendar at endoflife.date.
 
@@ -372,8 +385,7 @@ async def look_up_releases(client, query):
         r = await client.get(f"https://endoflife.date/api/{path}", timeout=5)
         r.raise_for_status()
         return r.json()
-    if not products:
-        products.update(dict.fromkeys(await get("all.json")))
+    await load_products(client)
     found = which_product(query, products)
     if not found:
         return await packaged(client, query) or none
