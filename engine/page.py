@@ -101,16 +101,17 @@ def find_date(soup, text):
             if d := parse_date(v):
                 return d
         labels = []
-        for m in LABEL.finditer(text):
+        edges = text if len(text) < 6000 else text[:3000] + " \n " + text[-2000:]  # dates deeper in are usually examples
+        for m in LABEL.finditer(edges):
             is_mod = not re.match(r"published|posted|issued|date", m.group(), re.I)
             if is_mod == (prop == "dateModified"):
-                near = text[m.end():m.end() + 30]
+                near = edges[m.end():m.end() + 30]
                 hit = DATE.search(near)
                 if hit and hit.start() < 12 and (d := parse_date(near)):
                     labels.append(d)
         if labels:
             return max(labels) if prop == "dateModified" else labels[0]
-    for t in soup.find_all("time"):
+    for t in soup.find_all("time")[:1]:
         if d := parse_date(t.get("datetime") or t.get_text(" ")):
             return d
     return None
@@ -299,9 +300,23 @@ class Builder:
             n = ch.name
             if n in HEAD:
                 self.flush()
-                lvl, t = int(n[1]), squash(ch.get_text(" "))
+                lvl, t = int(n[1]), re.sub(r"\s*[#¶]+$", "", squash(ch.get_text(" ")))
                 if t:
                     self.path = [p for p in self.path if p[0] < lvl] + [(lvl, t)]
+            elif n == "dl" and len(ch.get_text()) > 250 * max(1, len(ch.find_all("dt"))):
+                # Reference pages describe one setting per term, so each term is its own slice.
+                self.flush()
+                keep = self.path
+                for d in ch.find_all(["dt", "dd"]):
+                    if d.find_parent("dl") is not ch:
+                        continue
+                    if d.name == "dt":
+                        self.flush()
+                        self.path = [*keep, (7, re.sub(r"\s*[#¶]+$", "", squash(d.get_text(" ")))[:120])]
+                    else:
+                        self.newline(); self.walk(d); self.newline()
+                self.flush()
+                self.path = keep
             elif n == "table" and not ch.find("table") and len(ch.find_all("tr")) > 1 and len(ch.find_all(["td", "th"])) > 2:
                 md = self.safe(table_md(ch))
                 cap = ch.find("caption")
@@ -358,7 +373,6 @@ OUTDATED = re.compile(
     r"|^\W*(?:superseded|replaced|obsoleted) by\b"
     r"|\b(?:this|the) (?:page|document|version|article|guide|policy|notice|release)\s+(?:is|has been|was)\s+(?:now )?(?:out ?of ?date|outdated|archived|deprecated|no longer (?:current|maintained|updated|in (?:force|effect)|valid))"
     r"|\b(?:you are (?:viewing|reading)|this is) an? (?:old|older|archived|outdated|previous|superseded)\s+(?:version|copy|edition)", re.I | re.M)
-SELF = re.compile(r"\b(?:this|these)\b[^.\n]{0,60}$", re.I)
 WALL = re.compile(r"\b(?:sign|log) ?in (?:to|or)\b[^.\n]{0,60}\b(?:view|read|see|continue|access|register|repl)|\b(?:members|subscribers) only\b|\byou must (?:be logged|log|sign) ?in\b|\blogin required\b|\bplease (?:sign|log) ?in\b", re.I)
 
 
@@ -371,7 +385,7 @@ def find_replacement(soup, page):
             continue
         a = next((a for a in e.find_all("a", href=True) if not a["href"].startswith("#")), None)
         cls = " ".join(e.get("class") or [])
-        if not (m.start() == 0 or re.search(r"\b(?:this|you are)\b", t[:m.end()], re.I) or SELF.search(t[:m.start()])
+        if not (m.start() == 0 or re.search(r"\bthis\b[^.;:]{0,40}$|\bthis (?:page|document|version|article|guide|policy|notice|release)\b[^.;:]*$|you are", t[:m.start()] + (m.group() if re.match(r"\W*(?:this|the|you are)\b", m.group(), re.I) else ""), re.I)
                 or re.search(r"banner|notice|alert|warning|status|supersed|archiv", cls, re.I)):
             continue
         page.warn("outdated", scrub("This page says: " + t)[0] or "This page says it is outdated.")
@@ -415,7 +429,7 @@ def parse_html(html, url):
         page.warn("partial", "This page is built by scripts in a browser, so its content could not be read.")
     low = text.lower()
     page.signals = {
-        "affiliate": len(re.findall(r"affiliate|sponsored|we may earn|commission|promo code|coupon", low)),
+        "affiliate": len(re.findall(r"affiliate links?|affiliate disclosure|sponsored (?:post|content|by)|we (?:may )?earn (?:a |an )?(?:small )?(?:affiliate )?commission|promo code|coupon code", low)),
         "tested": len(re.findall(r"\b(?:we|i) (?:measured|tested|benchmarked|ran|timed|compared)\b|\bmethodology\b|\bp9[59]\b|\braw (?:data|results)\b", low)),
         "user": len(re.findall(r"\b(?:reviewed by|verified purchase|user review|posted by)\b", low)),
         "author": bool(soup.find(attrs={"rel": "author"}) or soup.find("meta", attrs={"name": "author"})),

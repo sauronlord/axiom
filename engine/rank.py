@@ -32,7 +32,9 @@ def stem(w):
 
 
 def words(text):
-    return [stem(w) for w in re.findall(r"[a-z0-9]+(?:[.\-][0-9]+)*", text.lower()) if w not in STOP]
+    text = text.lower()
+    whole = re.findall(r"[a-z0-9]+(?:_[a-z0-9]+)+", text)  # keep names like max_wait whole as well as in parts
+    return [stem(w) for w in re.findall(r"[a-z0-9]+(?:[.\-][0-9]+)*", text) if w not in STOP] + whole
 
 
 def role_words(role):

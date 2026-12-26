@@ -24,6 +24,7 @@ from engine.rank import rank_slices
 from engine.search import find
 
 CONTRACT = "agent-search/1"
+OUTLINE = 40  # the contract allows 200, but a long outline costs the agent more than the answer does
 STATUS = {"unsupported": 400, "blocked": 403, "not_found": 404, "internal": 502}
 
 
@@ -129,13 +130,13 @@ async def do_find(r: Find, req: Request):
 async def do_inspect(r: Inspect, req: Request):
     page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
     outline = []
-    for _, s in rank_slices(page, r.query)[:200]:  # best match first
+    for _, s in rank_slices(page, r.query)[:OUTLINE]:  # best match first
         outline.append({"slice_id": s.slice_id, "kind": s.kind, "title": s.title, "tokens": s.tokens})
     warnings = list(page.warnings)
     while size([outline, warnings]) > 60_000:
         outline.pop()
     if len(outline) < len(page.slices):
-        note = {"code": "partial", "detail": f"Showing the {len(outline)} best matches of {len(page.slices)} parts. Ask with another query to see others."}
+        note = {"code": "other", "detail": f"Showing the {len(outline)} best matches of {len(page.slices)} parts. Ask with another query to see others."}
         warnings.append(note)
     return {"outline": outline, "warnings": warnings}
 

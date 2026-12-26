@@ -102,3 +102,31 @@ def test_newer_page_that_mentions_what_it_replaces_is_not_outdated():
 def test_login_wall_and_empty_shell_are_reported():
     assert "login_required" in codes(page('<p>Please sign in to view replies.</p><form><input type="password"></form>'))
     assert "partial" in codes(page('<div id="root"></div><script src="app.js"></script>'))
+
+
+def test_page_that_replaces_others_is_not_outdated():
+    p = page("<h1>Spec</h1><p>This document only obsoletes the portions of Spec 1 that are independent; the remaining bits of Spec 1 are obsoleted by <a href='/x'>Spec 3</a>.</p>")
+    assert "outdated" not in codes(p) and p.superseded_by is None
+
+
+def test_example_dates_deep_in_a_page_are_not_the_page_date():
+    p = page("<h1>Spec</h1>" + "<p>" + "filler words " * 600 + "</p><p>Date: 22 July 2009</p>" + "<p>" + "filler words " * 600 + "</p>")
+    assert p.date is None
+
+
+def test_long_definition_lists_get_a_slice_per_term():
+    dd = "Explains the setting in detail. " * 12
+    p = page(f"<h2>Memory <a>#</a></h2><dl><dt>shared_buffers</dt><dd>Default 128MB. {dd}</dd><dt>work_mem</dt><dd>Default 4MB. {dd}</dd></dl>")
+    s = next(s for s in p.slices if "128MB" in s.content)
+    assert s.title == "Memory > shared_buffers" and "4MB" not in s.content
+
+
+def test_ordinary_money_words_do_not_lower_trust():
+    from engine.rank import trust
+    assert trust(page("<p>The European Commission set a commission on affiliate companies.</p>")) >= .55
+
+
+def test_names_with_underscores_match_whole():
+    from engine.rank import rank_slices
+    p = page("<h2>A</h2><p>shared memory and buffers, shared buffers often, buffers shared.</p><h2>B</h2><p>Set shared_buffers to a quarter of memory for most servers.</p>")
+    assert rank_slices(p, "shared_buffers")[0][1].title == "B"
