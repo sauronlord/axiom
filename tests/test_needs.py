@@ -53,3 +53,13 @@ def test_a_table_without_its_values_is_noticed():
 def test_the_address_for_ones_own_country_is_not_cited():
     assert region_free(SITE + "connect/pricing", SITE + "in/connect/pricing") == SITE + "connect/pricing"
     assert region_free(SITE + "old", SITE + "new") == SITE + "new"
+
+
+def test_another_products_prices_are_left_out_when_better_pages_remain():
+    from engine.search import worth_reading
+    from engine.needs import kind_of_page, names_product
+    q = "AWS Lambda launch review"
+    assert kind_of_page("https://aws.amazon.com/s3/pricing/", "finance", q) < 1 and not names_product("https://aws.amazon.com/s3/pricing/", "Amazon S3 pricing", q)
+    row = lambda score, url, sibling: (score, {"own": True, "part": None, "met": (), "sibling": sibling}, {"url": url})
+    out = [row(3, "https://m.test/s3/pricing", True), row(2, "https://m.test/lambda/pricing", False), row(1, "https://m.test/pricing", False)]
+    assert [x[2]["url"] for x in worth_reading(out)] == ["https://m.test/lambda/pricing", "https://m.test/pricing"]
