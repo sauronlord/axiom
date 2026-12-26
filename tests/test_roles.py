@@ -53,3 +53,10 @@ def test_a_measured_comparison_is_trusted_more_than_a_ranked_list():
     listed = parse_html("<html><head><title>The 10 best job runners, ranked</title></head><body><p>Each is based on a real test by our team. Zorq is fast.</p></body></html>", BASE + "a")
     measured = parse_html("<html><head><title>I ran five job runners for a month</title></head><body><p>I counted every job that was accepted and never finished. I kept Plainq.</p></body></html>", BASE + "b")
     assert trust(measured) > trust(listed) + .1
+
+
+def test_a_two_letter_folder_is_a_language_only_when_it_can_be_one():
+    for path in ("run/latest/dg/limits.html", "run/latest/ug/", "docs/db/limits", "ai/pricing", "products/ai/x", "us/pricing", "docs/ml/limits", "js/api", "go/doc", "en-us/run", "en/run", "docs/io/limits"):
+        assert not search.foreign(BASE + path), path
+    for path in ("es/pricing", "ja/docs/x", "docs/fr/limits", "docs/pt-br/limits", "zh_cn/run", "docs/zh-hans/x", "it/pricing", "id/docs", "es-419/x", "docs?hl=de"):
+        assert search.foreign(BASE + path), path
