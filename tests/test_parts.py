@@ -27,7 +27,7 @@ def test_a_joined_part_opens_again_and_a_wrong_one_does_not():
     p = page(f"<h2>One</h2><p>{FILL} The pump limit is 40 bar. {FILL}</p><h2>Two</h2><p>{FILL} The pump limit rises to 60 bar in winter. {FILL}</p>")
     i = outline(p, "pump limit bar", 6)[0]["slice_id"]
     assert get_slice(p, i).content == get_slice(p, i).content
-    assert get_slice(p, i + "+nothing~0-1") is None and get_slice(p, "+".join([i] * 5)) is None
+    assert get_slice(p, i + "+nothing~0-1") is None and get_slice(p, "+".join([i] * 7)) is None
 
 
 def test_the_table_for_the_year_asked_about_comes_first():

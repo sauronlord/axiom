@@ -193,6 +193,12 @@ def canon(url):
     return (u.hostname or "").removeprefix("www."), u.port, path.rstrip("/") or "/", urlencode(sorted(q))
 
 
+def one_page(url):
+    """The same for every format and region a page comes in: /limits/, /limits/index.md and /en_eu/limits.html"""
+    host, port, path, q = canon(url)
+    return host, port, re.sub(r"(?:/index)?\.(?:md|html?)$|/index$", "", re.sub(r"^/en(?:[-_][a-z]{2})?(?=/.)", "", path, flags=re.I)), q
+
+
 def clean(url):
     """An address without the parts that only tell where a visitor came from."""
     u = urlsplit(url)
@@ -204,7 +210,7 @@ def clean(url):
 def dedupe(hits):
     seen, out = set(), []
     for h in hits:
-        if h["url"].startswith(("http://", "https://")) and (k := canon(h["url"])) not in seen:
+        if h["url"].startswith(("http://", "https://")) and "@" not in urlsplit(h["url"]).netloc and (k := canon(h["url"])) not in seen:
             seen.add(k); out.append(h)
     return out
 
@@ -224,9 +230,21 @@ def maker(url, query):
     return any(re.fullmatch(re.escape(n) + MAKER_ENDS, labels[-2]) for n in names)
 
 
+def concerns(h, query):
+    """Whether the address or the title of a page names the product: "Google Pub/Sub" is on /pubsub/quotas, and not on /dataflow/quotas."""
+    name = [w for w in re.findall(r"[^\W_]+", subject_of(query)) if w[0].isupper() or w[0].isdigit()][1:]  # without the maker
+    path, title = urlsplit(h["url"]).path.lower(), h["name"].lower()
+    if not name:
+        return True
+    if "".join(name).lower() in re.sub(r"[\W_]", "", path + " " + title):
+        return True
+    said = set(words(re.sub(r"[-_/.]", " ", path) + " " + title))
+    return bool(set(words(" ".join(name))) & said) and "/" not in subject_of(query)
+
+
 def foreign(url):
     """True for a page in another language than English, by its address: /es/, /zh_cn/."""
-    return bool(re.search(r"/(?!en[-_/]|js/|go/)[a-z]{2}(?:[-_][a-z]{2,4})?(?:/|$)", urlsplit(url).path))
+    return bool(re.search(r"/(?!en[-_/]|js/|go/)[a-z]{2}(?:[-_][a-z]{2,4})?(?:/|$)", urlsplit(url).path)) or bool(re.search(r"(?:^|&)(?:hl|lang|locale)=(?!en)[a-z]{2}", urlsplit(url).query, re.I))
 
 
 async def announcements(client, query):
@@ -301,6 +319,8 @@ def same_text(hits):
             if re.match(r"/wiki/(?:User|Talk|User_talk|Wikipedia|Draft|Template)(?:_talk)?:", urlsplit(h["url"]).path):
                 continue  # a discussion about an article is not the article
             k = p.title if p and p.text else k
+        if p and p.text and p.title and any(o["page"].title == p.title and canon(o["url"])[:3] == canon(h["url"])[:3] and abs(len(o["page"].text) - len(p.text)) < .03 * len(p.text) for o in out if o.get("page")):
+            continue  # one page, asked for with other options in its address
         if k not in seen:
             seen.add(k); out.append(h)
     return out
@@ -556,17 +576,18 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 t = max(t, .7)
                 if id(h) in exact:
                     score += 1.5
+        ours = not role or concerns(h, query)
         if role and p and not search_url and (h.get("own") or maker(h["url"], query)):
             # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
             path = re.sub(r"(?:/index)?\.\w{2,4}$", "", urlsplit(h["url"]).path)
             last = re.sub(r"(?<=[a-z])(?=[A-Z])|[-_]", " ", path.strip("/").rsplit("/", 1)[-1])  # "ServiceQuotas", "security-model"
             if re.search(r"/(?:blogs?|news|whats-new|press|events?|posts?|answers|questions|community|resources/insights)(?:/|$)", path, re.I) or re.match(r"(?:\w*blogs?|\w*community|forums?|discuss)\.", urlsplit(h["url"]).hostname or ""):
-                score -= .6
-            elif set(words(last)) & set(words(role_topic(role) or "")):
+                score -= .9
+            elif ours and set(words(last)) & set(words(role_topic(role) or "")):
                 # "Amazon S3 quotas" is about all of it, "Amazon S3 Tables quotas" only about a part.
                 part = set(words(last)) - set(role_words(role)) - set(words(query)) - {"index", "overview", "guide", "general", "service", "page"}
-                score += .5 - .25 * min(2, len(part))
-        if role and p and not search_url and (thing := set(words(max(phrases(query), key=len, default=""))[1:])) and not thing & set(words(re.sub(r"[-_/.]", " ", urlsplit(h["url"]).path) + " " + h["name"])):
+                score += .9 if not part else .3 if len(part) == 1 else .1
+        if role and p and not search_url and not ours:
             score -= .5  # "Azure security benchmark" is not about Azure Functions
         if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist
             score -= 1.2
@@ -582,6 +603,11 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 why.append("Needs a sign-in.")
         out.append((score, h, {"url": h["url"], "title": h["name"][:100], "date": when, "trust": t, "why": why}))
     out.sort(key=lambda x: -x[0])
+    if not search_url:  # formats differ in what can be read from them, so both were read and the better one stays
+        best = {}
+        for x in out:
+            best.setdefault(one_page(x[1]["url"]), x)
+        out = list(best.values())
     # A caller reads the first few, so the best page by the organisation itself is among them.
     if (at := next((n for n, x in enumerate(out) if x[1].get("own") and x[1].get("page")), 0)) > 1:
         out.insert(1, out.pop(at))

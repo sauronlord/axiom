@@ -6,7 +6,7 @@ from functools import lru_cache
 from collections import Counter
 from urllib.parse import urlsplit
 
-from .facts import key_lines
+from .facts import asked_kinds, key_lines, opening
 from .page import CAPTION, DATE, YEAR, Slice, parse_date, sentences, squash, tokens
 
 STOP = set("a an the of to in on for and or is are was were be been do does did how what which who when where why can could should "
@@ -401,13 +401,18 @@ def score_units(page, query):
     held = bool(HOLDING.search(query))
     aside = set()  # what the judges who disagreed wrote
     if held:
-        after = False
+        after, before = False, []
         for s in page.slices:
             for i, u in enumerate(units(s)[1]):
-                if len(u) < 200 and (m := SEPARATE.search(u)):
+                if len(u) < 200 and (m := SEPARATE.search(u) or SPEAKS.fullmatch(u.strip())):
                     after = (m[1] or m[2]).lower() != "delivered"
+                    if not after and before is not None:  # what came first was a summary, or counsel arguing the case
+                        aside.update(before)
+                        before = None
                 if after:
                     aside.add((s.slice_id, i))
+                elif before is not None:
+                    before.append((s.slice_id, i))
     main = main_statements(page, query) if accounts else ()
     ours, version = {x for x in given if YEAR.match(x)}, bool(re.search(r"\bversions?\b", query, re.I))
     other = set()  # tables whose columns are all for other years than the ones asked about
@@ -420,7 +425,7 @@ def score_units(page, query):
     headings = {tuple(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) for s in page.slices}
     # "status code 1009": the very thing asked about, unlike the number in a name ("Nova 500") or in the page's own title
     codes = {x for x in re.findall(r"\b[a-z]{3,} (\d{3,})\b", query) if not YEAR.match(x) and x not in page.title}
-    column = asks_column(query)
+    column, priced = asks_column(query), for_role(query) and " pricing " in query
     whole = bool(re.search(r"\b(?:all rounds|full tournament|overall|final standings)\b", query, re.I)) or column and not re.search(r"\bgroup\b", query, re.I)
     tabular, asked = bool(ASKS_TABLE.search(query)), {s.slice_id: asked_rows(s, query) for s in page.slices if s.kind == "table"}
     found = column and any(heads.get(k) and rows_ for k, rows_ in asked.items())  # the team's own row is there, so the event's total is not what was meant
@@ -462,6 +467,8 @@ def score_units(page, query):
             sc *= .4
         if judged and CITES.match(u):
             sc *= .4  # points to another decision
+        if priced and MONEY.search(u):
+            sc *= 3 if RATE.search(u) else 1.6  # "$0.20 per million requests" says more about a price than "generous free tier"
         if codes and codes & {x.strip(".,") for x in NUM.findall(u)}:
             sc *= 2.5
         if whole and s.kind == "table" and re.search(r"\bGroup (?:[A-Z]|\d|stage)\b", s.title):
@@ -483,6 +490,8 @@ def score_units(page, query):
     return sorted(out, key=lambda x: -x[0])
 
 
+MONEY = re.compile(r"[$€£₹]\s?\d")
+RATE = re.compile(r"[$€£₹]\s?\d[\d.,]*\s*(?:USD\s*)?(?:/|per\b|(?:a|an|each|every) (?:month|year|user|seat|hour)|for (?:each|every))", re.I)
 COLUMNS = {"GF": r"\bgoals (?:for|scored)\b", "GA": r"\bgoals (?:against|conceded)\b", "GD": r"\bgoal difference\b", "ERA": r"\bearned run average\b"}  # what sports tables call their columns
 
 
@@ -494,6 +503,7 @@ def asks_column(query):
 HOLDING = re.compile(r"\b(?:holdings?|held|majority opinion|court.s opinion|opinion|ruling|ruled)\b|\bv\. ", re.I)
 DECIDES = re.compile(r"\b(?:we (?:hold|conclude|therefore|think|find|reverse|affirm|cannot|reject|are (?:of (?:the )?opinion|persuaded|convinced))|is hereby|it is (?:emphatically|clear|settled)|can(?:not| hardly) be|must be|(?:the|our) constitution(?:al)? (?:requires?|forbids?|prohibits?|protects?|guarantees?)|amendment (?:requires?|forbids?|prohibits?|protects?|guarantees?))\b", re.I)
 RULES = re.compile(r"\b(?:we (?:(?:now|therefore|thus|accordingly|also|further|again) ){0,2}(?:hold|conclude)\b|our holding|requires? us to (?:recognize|conclude|hold)|we are (?:of the opinion|convinced)|we think it (?:clear|plain))\b", re.I)
+SPEAKS = re.compile(r"(delivered) the opinion of the court\.?|(?:, )?(concurring|dissenting)(?: in (?:part|(?:the )?(?:judgment|result)))?(?: and (?:concurring|dissenting) in part)?\.?", re.I)  # a line of its own, after the judge's name
 SEPARATE = re.compile(r"\bjustice\b[^\n]{0,120}?\b(delivered|dissenting|concurring)\b|\b(separate|dissenting|concurring) opinion of (?:mr\. |the )?(?:chief )?justice\b", re.I)
 
 
@@ -691,10 +701,43 @@ def tables(page, scored, room=700):
     return join(parts) if len(parts) > 1 else parts[0] if parts else scored[0][1]
 
 
+def survey(page, query, scored, room=600, most=12):
+    """One line from each of a page's many short sections, for a page that gives every limit or price a heading of its own."""
+    if not re.search(r"\b(?:limits|pricing)\b", query):
+        return None
+    lines = {}
+    for sc, s, i in scored:
+        if s.kind == "section" and s.slice_id not in lines and s.tokens <= 400 and SUFFIX.sub("", s.title) not in MINOR and re.search(r"\d", units(s)[1][i]):
+            lines[s.slice_id] = cut(s, i, i)
+    if len(lines) < 9:
+        return None
+    picked = []
+    for p in lines.values():
+        if p.tokens <= 90 and p.tokens <= room and len(picked) < most:
+            picked.append(p)
+            room -= p.tokens + 8
+    order = {s.slice_id: n for n, s in enumerate(page.slices)}
+    return join(sorted(picked, key=lambda p: order[p.slice_id.partition("~")[0]])) if len(picked) >= 6 else None
+
+
+def introduced(page, query, s, row, p):
+    """A row of facts with the page's own first words: "Born: 12 June 1806" does not say who was."""
+    lead = asked_kinds(query) and opening(page)
+    if not lead:
+        return p
+    of, n = lead
+    more = cut(of, n, n + 1) if n + 1 < len(units(of)[1]) else cut(of, n, n)
+    out, name = join([p, more if more.tokens <= 130 else cut(of, n, n)]), squash(row.strip("| ").replace(" | ", ", "))
+    out.title = f"Exact match: {name if len(name) <= 110 else name[:107] + '...'} [{short_name(s.title, 40)}]"
+    return out
+
+
 def passages(page, query, scored, direct=False, most=2):
     wide = for_role(query)
-    if wide and scored and scored[0][1].kind == "table":
+    if wide and any(s.kind == "table" for sc, s, _ in scored if sc >= .6 * scored[0][0]):
         return [tables(page, scored)]
+    if wide and (all_of_them := survey(page, query, scored)):
+        return [all_of_them]
     if scored and scored[0][1].kind == "section" and not direct:
         best = excerpt(scored, query, room_for(page) + 250 * wide, words(page.title), 6 * wide)
         whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= (.55 if s.tokens <= 350 else .8) * s.tokens), None)
@@ -714,7 +757,7 @@ def passages(page, query, scored, direct=False, most=2):
         if (s.slice_id, i) in used:
             continue
         if s.tokens < (60 if s.kind == "table" else SHORT):
-            out.append(s)
+            out.append(introduced(page, query, s, units(s)[1][i], s) if direct and not out and s.kind == "table" else s)
             used |= {(s.slice_id, n) for n in range(len(units(s)[1]))}
             continue
         head, body = units(s)
@@ -741,7 +784,9 @@ def passages(page, query, scored, direct=False, most=2):
                 out.append(p)
                 p.title = f"Exact match: {name if len(name) <= 110 else name[:107] + '...'} [{short_name(s.title, 40)}]"
                 return out
-        if p is s:
+        if direct and not out and s.kind == "table" and p is not s and (told := introduced(page, query, s, body[i], p)) is not p:
+            out.append(told)
+        elif p is s:
             out.append(s)
         elif p.tokens < .8 * s.tokens:
             name = name if len(name) <= 110 else name[:107] + "..."
@@ -791,14 +836,14 @@ def outline(page, query, most, dates=()):
 def get_slice(page, slice_id):
     if "+" in slice_id:
         ids = slice_id.split("+")
-        parts = [get_slice(page, x) for x in ids] if len(ids) <= 6 else [None]
+        parts = [get_slice(page, x) for x in ids] if len(ids) <= 12 else [None]
         return join(parts) if all(parts) else None
     base, mark, part = slice_id.partition("~")
     s = next((s for s in page.slices if s.slice_id == base), None) or next((s for s in page.slices if s.slice_id.startswith(base + "-")), None)
     if not s or not mark:
         return s
     n = len(units(s)[1])
-    if s.kind == "table" and re.fullmatch(r"\d{1,6}(?:\.\d{1,6}){0,9}", part):
+    if s.kind == "table" and re.fullmatch(r"\d{1,6}(?:\.\d{1,6}){0,11}", part):
         picks = [int(x) for x in part.split(".")]
         return cut(s, 0, picks=picks) if max(picks) < n else None
     if s.kind == "section" and re.fullmatch(r"\d{1,6}-\d{1,6}", part):

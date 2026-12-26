@@ -108,6 +108,20 @@ def subject(page):
     return re.split(r"\s+[-|–—:]\s+|\s*\(", page.title)[0]
 
 
+def opening(page):
+    """Where a page says what it is about, as in "Orr Bridge is a road bridge ...": (slice, unit number)"""
+    from .rank import MINOR, SUFFIX, units, words
+    about = set(words(subject(page)))
+    for s in page.slices[:25]:
+        if s.kind != "section" or SUFFIX.sub("", s.title) in MINOR:
+            continue
+        for i, u in [(i, u) for i, u in enumerate(units(s)[1]) if not u.startswith(("|", "- "))][:12]:
+            m = re.search(r"\b(?:is|was|are|were) (?:an?|the|one)\b", u[:400])
+            if m and len(u) > 50 and about and len(about & set(words(u[:min(m.start(), len(subject(page)) + 40)]))) >= .5 * len(about):
+                return s, i
+    return None
+
+
 def fact_line(page, query):
     """The line that states the kind of fact asked for about the page's own subject: (slice, unit number)"""
     from .rank import MINOR, SUFFIX, units, words

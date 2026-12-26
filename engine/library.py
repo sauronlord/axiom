@@ -288,8 +288,8 @@ QUEUE = weakref.WeakKeyDictionary()  # one short queue for each event loop
 
 
 async def polite(client, url, tries=3, **ask):
-    """Asks a public service, two requests at a time and again after a pause: Wikimedia and the SEC refuse a caller who sends many at once."""
-    room = QUEUE.setdefault(asyncio.get_running_loop(), {}).setdefault("sec.gov" in url, asyncio.Semaphore(2))
+    """Asks a public service, a few requests at a time and again after a pause: Wikimedia and the SEC refuse a caller who sends many at once."""
+    room = QUEUE.setdefault(asyncio.get_running_loop(), {}).setdefault("sec.gov" in url, asyncio.Semaphore(5 if "sec.gov" in url else 2))
     for n in range(tries):
         async with room:
             r = await client.get(url, **ask)

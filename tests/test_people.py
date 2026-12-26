@@ -98,3 +98,28 @@ def test_public_services_are_asked_again_after_a_refusal():
         async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as c:
             return (await polite(c, "https://data.sec.gov/x")).json(), (await polite(c, "https://en.wikipedia.org/x")).json()
     assert asyncio.run(go()) == ({"ok": 1}, {"ok": 1}) and len(seen) == 3
+
+
+def test_every_part_offered_can_be_opened():
+    from engine.rank import get_slice, outline, role_view
+    rows = "".join(f"<tr><td>Rate limit {chr(65 + i % 26)}{i}</td><td>{i * 7} requests</td></tr>" for i in range(150))
+    p = parse_html(f"<title>Orr limits</title><h1>Orr limits</h1><table><tr><th>Limit</th><th>Maximum</th></tr>{rows}</table><p>Limits can be raised on request.</p>", "https://orr.example/limits")
+    for role in ("engineering", "finance", "security"):
+        for o in outline(p, role_view("Orr launch review", role), 5):
+            assert get_slice(p, o["slice_id"]), o["slice_id"]
+
+
+def test_one_page_under_several_addresses_is_listed_once():
+    from engine.search import dedupe, one_page
+    urls = ["https://d.example/limits/", "https://d.example/limits/index.md", "https://d.example/en/limits.md", "https://d.example/en_eu/limits.html"]
+    assert len({one_page(u) for u in urls}) == 1 and one_page("https://d.example/prices") != one_page(urls[0])
+    assert [h["url"] for h in dedupe([{"url": "https://someone@d.example/x"}, {"url": urls[0]}])] == [urls[0]]
+
+
+
+def test_a_bare_row_comes_with_the_sentence_that_says_who_it_is_about():
+    from engine.rank import get_slice, outline
+    p = parse_html("<title>Ida Vane - Reference</title><h1>Ida Vane</h1><table><tr><th colspan=2>Ida Vane</th></tr><tr><td>Born</td><td>12 June 1806, Orrstad</td></tr><tr><td>Occupation</td><td>Engineer</td></tr><tr><td>Known for</td><td>Bridges</td></tr><tr><td>Height</td><td>170 cm</td></tr></table>"
+                   "<p>Ida Vane was an engineer who designed the Kell Bridge. She worked for forty years in the north of the country.</p>" + "<p>Later work covered ports, canals and roads in many places.</p>" * 12, "https://r.example/vane")
+    said = get_slice(p, outline(p, "Ida Vane date of birth", 1)[0]["slice_id"]).content
+    assert "12 June 1806" in said and "was an engineer who designed" in said
