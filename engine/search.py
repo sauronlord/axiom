@@ -18,7 +18,7 @@ from .facts import asked_kinds, asks_about_someone, key_lines, person, release_r
 from .library import OWNER, MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
-from .rank import ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
+from .rank import asks_column, ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
 from .safety import scrub
 from .works import issued, referenced, titled
 
@@ -482,6 +482,15 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             if h["when"] < last:
                 replaced.setdefault(id(h), f"A newer version dated {last} exists.")
 
+    def rowed(h):  # the article on a dated event has the very row asked for: "2018 FIFA World Cup" and Belgium's line in its table
+        first = outline(h["page"], query, 1)
+        return bool(first) and bool(re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]))
+    exact = set()
+    if not search_url and not role and (ASKS_TABLE.search(query) or asks_column(query)):
+        for h in [h for h in hits if (h.get("reference") or 0) >= 2 and h.get("page")][:2]:
+            if left() > 3 and await asyncio.to_thread(rowed, h):
+                exact.add(id(h))
+
     dates = list(dict.fromkeys(h["release"] for h in hits if h.get("release")))
     today = dt.date.today()
     out, told = [], set()
@@ -537,6 +546,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             if h.get("reference") and p:
                 score += (.8 if asked_kinds(query) else .3) * h["reference"] * (.3 if newest else 1)
                 t = max(t, .7)
+                if id(h) in exact:
+                    score += 1.5
         if role and p and not search_url and (h.get("own") or maker(h["url"], query)):
             # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
             path = re.sub(r"(?:/index)?\.\w{2,4}$", "", urlsplit(h["url"]).path)
@@ -574,6 +585,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             return len(out)
         if "prize" in h:
             return max(1, sum("prize" in x[1] and x[1].get("page") is not None for x in out[:2]))
+        if id(h) in exact:
+            return 1
         if (h.get("reference") or h.get("original") and h.get("date")) and ASKS_TABLE.search(query):
             first = outline(p, query, 1)
             if first and re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]):

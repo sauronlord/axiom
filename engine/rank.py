@@ -412,8 +412,10 @@ def score_units(page, query):
     headings = {tuple(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) for s in page.slices}
     # "status code 1009": the very thing asked about, unlike the number in a name ("Nova 500") or in the page's own title
     codes = {x for x in re.findall(r"\b[a-z]{3,} (\d{3,})\b", query) if not YEAR.match(x) and x not in page.title}
-    whole = bool(re.search(r"\b(?:all rounds|full tournament|overall|final standings)\b", query, re.I))
+    column = asks_column(query)
+    whole = bool(re.search(r"\b(?:all rounds|full tournament|overall|final standings)\b", query, re.I)) or column and not re.search(r"\bgroup\b", query, re.I)
     tabular, asked = bool(ASKS_TABLE.search(query)), {s.slice_id: asked_rows(s, query) for s in page.slices if s.kind == "table"}
+    found = column and any(heads.get(k) and rows_ for k, rows_ in asked.items())  # the team's own row is there, so the event's total is not what was meant
     for (s, i, u, ws, title), sc in zip(rows, bm25(q, docs)):
         cover = (len(qs & set(ws)) + .8 * len(qs & set(title) - set(ws))) / len(qs)
         sc *= (.3 + cover) * weigh(s)
@@ -447,7 +449,7 @@ def score_units(page, query):
             elif accounts and s.kind == "table" and i in asked[s.slice_id] and re.search(r"\b(?:balance sheets?|financial position|statements? of)\b", s.title + s.content[:250], re.I):
                 sc *= 2  # a line item is asked for as the main statement shows it, not as a note breaks it down
         if any(heads.values()):  # "GF" names a column, so only a table with that column can answer
-            sc *= 1.6 if heads.get(s.slice_id) else .3
+            sc *= (1.6 if not column or i not in asked[s.slice_id] else 5) if heads.get(s.slice_id) else .06 if found else .3
         if s.slice_id in other:
             sc *= .4
         if judged and CITES.match(u):
@@ -474,6 +476,11 @@ def score_units(page, query):
 
 
 COLUMNS = {"GF": r"\bgoals (?:for|scored)\b", "GA": r"\bgoals (?:against|conceded)\b", "GD": r"\bgoal difference\b", "ERA": r"\bearned run average\b"}  # what sports tables call their columns
+
+
+def asks_column(query):
+    """True when what is asked for is one number in a table of results, such as the goals a team scored."""
+    return any(re.search(said, query, re.I) for said in COLUMNS.values())
 
 
 HOLDING = re.compile(r"\b(?:holdings?|held|majority opinion|court.s opinion|opinion|ruling|ruled)\b|\bv\. ", re.I)
@@ -687,7 +694,7 @@ def passages(page, query, scored, direct=False, most=2):
             a, b = lead if 0 < i - lead < 4 else max(0, i - 1), min(len(body) - 1, i + 1)
             p, name = cut(s, a, b), body[i] if lead == i else body[lead][:80] + (" " if len(body[lead]) <= 80 else "... ") + body[i]
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
-        if s.kind == "table" and not out and not direct and not ASKS_TABLE.search(query) and p.tokens < STRETCH:
+        if s.kind == "table" and not out and not direct and not ASKS_TABLE.search(query) and not asks_column(query) and p.tokens < STRETCH:
             # Not a question about a table, so what the text says about it belongs beside the row.
             if (more := excerpt(scored, query, room_for(page))) and "~" in more.slice_id:
                 parts = more.slice_id.split("+")[:2]
