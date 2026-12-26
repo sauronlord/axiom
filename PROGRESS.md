@@ -1,56 +1,52 @@
 # Progress
 
-Last updated: 26 December 2026, 23:50 IST. Updated after every merge.
+Last updated: 27 December 2026, 03:45 IST. Updated after every merge.
 
 ## Best version
 
-`main`, tag `engine-stable` (same code as tag `fallback-42`). `practice.sh` always plays `engine-stable`.
+`main`, tag `engine-stable`. `practice.sh` always plays `engine-stable`.
 
 | Check | Score |
 | --- | --- |
-| Practice runs 9 and 10 | 42 of 55, twice |
-| Our kept-aside questions | 36 of 46 |
-| Our working questions | 62 of 67 |
-| Secret exam (new, harder) | 35 and 34 of 60; a difference of 1 to 3 is noise |
-| Code tests | 228 pass |
+| Practice run 13 (tag `best-46`) | 46 of 55 |
+| Practice run 12 (tag `best-45`) | 45 of 55 |
+| Secret exam (new, harder) | 36 of 60, was 33 before the job-role work; a difference of 1 to 3 is noise |
+| Code tests | 304 pass, and the organizers' contract check |
 
-Practice runs: 10 of 50 used. Karan allowed runs up to number 14.
+`main` is slightly newer than run 13: it also has one fix for lost dates. That version has not been played yet.
 
-## Work not merged yet
+Practice runs: 13 of 50 used. Karan allowed runs up to number 14.
 
-Work paused at the usage limit, 26 December, about 23:50 IST. Nothing below is merged into `main`.
-`swarm-*` holds committed steps. `wip-*` is the latest snapshot, which also has unfinished, **unchecked** work.
+Fallbacks: `best-46`, `best-45`, `fallback-42`.
 
-| Branch | What it is for | State |
-| --- | --- | --- |
-| `swarm-speed` | Faster searches, PDFs, parsing and ranking in helper processes | Several commits, not checked by the exam |
-| `swarm-safety` | New planted-order filter in `engine/safety.py` | On sentences its rules were written around: 38 of 40 orders caught (was 0), 0 of 50 ordinary sentences removed (was 19). Not a fair score yet: needs a blind test and the full test suite |
-| `swarm-roles` | One question asked for several job roles | Unfinished, see `wip-roles` |
-| `swarm-steps` | Questions that need several pages | Unfinished, see `wip-steps` |
-| `swarm-precision` | Exact facts, newest versions, official sources, shorter replies | Unfinished, see `wip-precision` |
-| `swarm-exam` | The secret exam, `bench/exam.py`. Don't tune the engine on its questions | Finished |
+## Merged on 27 December
 
-## Next steps
+Security and speed fixes, the new filter for planted orders (`engine/safety.py`), exact facts and newest versions, questions that need several pages, official sites found without depending on Wikipedia, and one question asked for several job roles (`engine/needs.py`).
 
-The code review is in `~/Desktop/axiom-review.md`. Reproduce each problem before fixing it, and write a test.
+## Left out
 
-1. Security: a login cookie given without `login_url` must only go to the site it belongs to (was given to the speed helper).
-2. Security: the demo must refuse calls from other websites and must not load in a frame. The organizers' calls to `/find`, `/inspect` and `/open` must still work.
-3. Very large tables: 8,000 rows took 19.5 s (`engine/page.py`, about line 260).
-4. `foreign()` in `engine/search.py` takes folders like `/dg/` for a language and drops AWS guide pages (was given to the roles helper).
-5. A visitor's comment saying "superseded by ..." can steer ranking (`find_replacement` in `engine/page.py`).
-6. Then the other review items, and the unfinished branches.
-7. Merge one branch at a time: speed, safety, steps, precision, roles. After each: all code tests, `MODE=check`, `bench/broad.py work`, then the secret exam twice. Keep it only if nothing drops beyond noise.
-8. Move the tag `engine-stable` only to a version that passed. Then practice run 11.
-9. If a merge goes wrong: `git merge --abort`, or go back to `fallback-42`.
+| Branch | Why |
+| --- | --- |
+| `fixes-2` | The maker's whole domain and a third security topic: no gain, 94 more searches, one loss |
+| `swarm-*`, `wip-*` | Older snapshots. What held up is merged |
+
+## Still weak
+
+1. One question for several job roles: 0 of 4 in practice, 5 of 10 in the secret exam.
+2. Two facts from two different pages: 4 practice tasks still missed.
+3. Everyday questions and the newest edition of something, in the secret exam.
+4. Open items from the code review in `~/Desktop/axiom-review.md`: tables with stacked headings, amounts in brackets, DNS checked twice, a limit for pages that unpack to a huge size, fixed versions in `requirements.txt`.
+
+Never tune the engine on the secret exam's questions (`bench/exam_web.py`) or on the kept-aside misses.
 
 ## Commands
 
 | To do | Command, in this folder |
 | --- | --- |
-| Demo | `.venv/bin/python server.py --port 8899`, then open http://127.0.0.1:8899 |
+| Demo | `.venv/bin/python server.py --port 8899`, then open http://127.0.0.1:8899/demo |
 | Code tests | `.venv/bin/pytest -q` |
 | Our questions | `.venv/bin/python bench/broad.py work` |
+| Secret exam, totals only | `.venv/bin/python bench/exam.py` |
 | Practice run (uses one of the 50) | `bash practice.sh` |
 | Final | `practice.sh` can't start it. It is `MODE=final` of `run-benchmark.sh`, and **only with Karan's clear yes** |
 
