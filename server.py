@@ -16,11 +16,12 @@ from typing import Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from engine.fetch import EngineError, Fetcher
-from engine.rank import rank_slices
+from engine.page import tokens
+from engine.rank import get_slice, outline as make_outline
 from engine.search import find
 
 CONTRACT = "agent-search/1"
@@ -129,14 +130,14 @@ async def do_find(r: Find, req: Request):
 @app.post("/inspect")
 async def do_inspect(r: Inspect, req: Request):
     page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
-    outline = []
-    for _, s in rank_slices(page, r.query)[:OUTLINE]:  # best match first
-        outline.append({"slice_id": s.slice_id, "kind": s.kind, "title": s.title, "tokens": s.tokens})
+    # The exact sentence or row first, then whole sections, best match first.
+    outline = await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
     warnings = list(page.warnings)
     while size([outline, warnings]) > 60_000:
         outline.pop()
-    if len(outline) < len(page.slices):
-        note = {"code": "other", "detail": f"Showing the {len(outline)} best matches of {len(page.slices)} parts. Ask with another query to see others."}
+    shown = sum("~" not in s["slice_id"] for s in outline)
+    if shown < len(page.slices):
+        note = {"code": "other", "detail": f"Showing the {shown} best matches of {len(page.slices)} parts. Ask with another query to see others."}
         warnings.append(note)
     return {"outline": outline, "warnings": warnings}
 
@@ -144,7 +145,7 @@ async def do_inspect(r: Inspect, req: Request):
 @app.post("/open")
 async def do_open(r: Open, req: Request):
     page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
-    s = next((s for s in page.slices if s.slice_id == r.slice_id), None)
+    s = get_slice(page, r.slice_id)
     if not s:
         raise EngineError("not_found", "No such slice. Call /inspect again for current slice IDs.")
     content, warnings = s.content, list(page.warnings)
@@ -154,6 +155,29 @@ async def do_open(r: Open, req: Request):
     while size(content) > 250_000:
         content = content[:len(content) * 9 // 10]
     return {"slice_id": s.slice_id, "kind": s.kind, "content": content, "date": page.date, "warnings": warnings}
+
+
+class Compare(Strict):
+    url: str
+    query: str
+
+
+@app.get("/demo")
+async def demo():
+    return FileResponse(os.path.join(HERE, "demo.html"), media_type="text/html")
+
+
+@app.post("/demo/compare")
+async def compare(r: Compare, req: Request):
+    """The whole page next to the slice an agent would open."""
+    page = await within(55, req.app.state.fetcher.page(r.url))
+    outline = await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
+    if not outline:
+        raise EngineError("not_found", "There is nothing readable on that page.")
+    s = get_slice(page, outline[0]["slice_id"])
+    return {"title": page.title, "date": page.date, "warnings": page.warnings, "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
+            "slice": {"title": outline[0]["title"], "kind": s.kind, "content": s.content}, "slice_tokens": s.tokens,
+            "outline_tokens": tokens(json.dumps(outline))}
 
 
 def load_env():

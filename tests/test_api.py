@@ -226,3 +226,20 @@ def test_find_keeps_the_plain_page_when_the_browser_is_too_slow(api, site, monke
     monkeypatch.setattr(s, "READ_SECONDS", 1)
     r = find(api, site, "forum")
     assert next(x for x in r if x["url"].endswith("/js"))["trust"] != .35  # .35 means the page was never read
+
+
+def test_exact_sentence_through_the_api(api, site):
+    o = api("/inspect", url=site + "/long", query="upload limit per minute")["outline"]
+    s = api("/open", url=site + "/long", slice_id=o[0]["slice_id"])
+    assert set(o[0]) == {"slice_id", "kind", "title", "tokens"} and "137 per minute" in o[0]["title"] + s["content"]
+    assert len(o[0]["slice_id"]) <= 200
+
+
+def test_demo_page_compares_whole_page_with_our_slice(api, site):
+    from fastapi.testclient import TestClient
+    from server import app
+    with TestClient(app) as c:
+        assert "text/html" in c.get("/demo").headers["content-type"]
+        d = c.post("/demo/compare", json={"url": site + "/long", "query": "upload limit per minute"}).json()
+    assert "137 per minute" in d["slice"]["content"] and d["full_tokens"] > 5 * d["slice_tokens"]
+    assert "Background detail 59" in d["full"]

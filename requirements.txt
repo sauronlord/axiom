@@ -6,3 +6,4 @@ lxml>=5
 pypdf>=5
 pytest>=8
 playwright>=1.48
+fonttools>=4

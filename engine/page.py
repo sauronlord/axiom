@@ -2,7 +2,9 @@
 import datetime as dt
 import io
 import json
+import logging
 import re
+import time
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -40,6 +42,7 @@ class Page:
     superseded_by: str | None = None
     links: list = field(default_factory=list)
     text: str = ""
+    raw: str = ""  # everything a plain fetch would hand the agent
     signals: dict = field(default_factory=dict)
 
     def warn(self, code, detail):
@@ -407,6 +410,7 @@ def parse_html(html, url):
     password = soup.find("input", type="password") is not None
     for c in soup.find_all(string=lambda s: isinstance(s, Comment)):
         c.extract()
+    page.raw = re.sub(r"\s*\n\s*", "\n", " ".join(x for x in (soup.body or soup).find_all(string=True) if x.parent.name not in ("script", "style", "template")))
     drop_hidden(soup, page)
     b = Builder(page)
     h1 = soup.find("h1")
@@ -443,7 +447,7 @@ def parse_html(html, url):
 
 
 def parse_text(text, url, title=""):
-    page = Page(url, title=title or url.rsplit("/", 1)[-1])
+    page = Page(url, title=title or url.rsplit("/", 1)[-1], raw=text)
     b = Builder(page)
     lines, fence = text.split("\n"), False
     for line in lines:
@@ -460,24 +464,142 @@ def parse_text(text, url, title=""):
     return finish(page)
 
 
+# ---------- sentences ----------
+ABBR = re.compile(r"(?:^|[\s(\[\"“])(?:[A-Za-z]|v|vs|no|nos|fig|figs|eq|sec|art|ch|pp?|vol|ed|al|inc|ltd|co|corp|jr|sr|st|dr|mr|mrs|ms|prof|cir|ct|supp|e\.g|i\.e|etc|approx|dept|est|"
+                  r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|(?:[A-Za-z]\.)+[A-Za-z])\.$", re.I)
+STOPS = re.compile(r"[.!?][\"”’)\]]*(?:\[\d+\])*\s+(?=[\"“‘(\[]*[A-Z0-9])")
+
+
+def sentences(line):
+    out, start = [], 0
+    for m in STOPS.finditer(line):
+        if line[m.start()] == "." and ABBR.search(line[max(0, m.start() - 14):m.start() + 1]):
+            continue
+        out.append(line[start:m.end()].strip())
+        start = m.end()
+    return [x for x in [*out, line[start:].strip()] if x]
+
+
+# ---------- PDFs ----------
+HEADING = re.compile(r"(?:(?:\d+|[A-Z])(?:\.\d+)*\.?\s+[A-Z][^.!?|]{2,70}|(?:Section|Article|Chapter|Part|Appendix)\s+[\dA-Z][^!?|]{0,70}|Abstract|References|Introduction|Conclusions?)$")
+CAPTION = re.compile(r"\s*(?:Table|TABLE|Exhibit|Schedule)\s+[\dA-Z][\w.\-]*\s*[.:]")
+NUMBER = re.compile(r"\d|^[-–—]$")
+
+
+def powers(s):
+    """PDF text flattens 10 to the power 19 into 1019, which reads as another number."""
+    return re.sub(r"(\d\.\d+\s*[·×]\s*10)(\d{1,2})\b", r"\1^\2", s)
+
+
+def unwrap(text):
+    """Joins the short lines of a printed column back into paragraphs."""
+    out, prev = [], ""
+    for line in (x.strip() for x in text.split("\n")):
+        if not line:
+            prev = ""
+            continue
+        prose = len(prev) >= 35 and len(re.findall(r"\d", prev)) < len(prev) / 4 and not HEADING.match(prev)
+        if out and prose and not HEADING.match(line) and not CAPTION.match(line) and not re.match(r"[•▪●\-–*]\s", line):
+            joined = out[-1][:-1] + line if re.search(r"[a-z]-$", prev) and line[0].islower() else out[-1] + " " + line
+            out[-1] = joined
+        else:
+            out.append(line)
+        prev = line
+    return out
+
+
+def gutter(lines):
+    """Finds the blank strip between two printed columns, if there is one."""
+    wide = [x for x in lines if len(x.rstrip()) > 40]
+    if len(wide) < 4:
+        return None
+    width = max(len(x.rstrip()) for x in wide)
+    best = None
+    for c in range(width * 3 // 10, width * 7 // 10):
+        clear = [x for x in wide if not x[c:c + 3].strip()]
+        both = [x for x in clear if x[:c].strip() and re.search(r"[a-z]{3,}\W+[a-z]{2,}\W+[a-z]{2,}", x[c:]) and re.match(r"\s{0,2}\S", x[c + 3:] or "x")]
+        score = len(clear) + 2 * len(both)
+        if len(clear) >= .85 * len(wide) and len(both) >= max(3, .4 * len(wide)) and (not best or score > best[0]):
+            best = (score, c)
+    return best and best[1] + 1
+
+
+def cells(line):
+    return [(m.start(), m.end(), m.group().strip()) for m in re.finditer(r"\S+(?: {1,2}\S+)*", line)]
+
+
+def pdf_tables(layout):
+    lines = [x.rstrip() for x in layout.split("\n") if x.strip()]
+    g = gutter(lines)
+    regions = [[x[:g].rstrip() for x in lines], [x[g:] for x in lines]] if g else [lines]
+    for region in regions:
+        region = [x for x in region if x.strip()]
+        rows, run = [cells(x) for x in region], []
+        for i in range(len(rows) + 1):
+            r = rows[i] if i < len(rows) else []
+            if len(r) >= 2 and all(len(c[2]) < 60 for c in r) and not CAPTION.match(region[i]):
+                run.append(i)
+                continue
+            if len(run) >= 3 and sum(any(NUMBER.search(c[2]) for c in rows[k][1:]) for k in run) >= .6 * len(run):
+                n = max(len(rows[k]) for k in run)
+                full = [rows[k] for k in run if len(rows[k]) == n]
+                mid = [sum((r[c][0] + r[c][1]) / 2 for r in full) / len(full) for c in range(n)]
+                grid = []
+                for k in run:
+                    row, last = [""] * n, -1
+                    for j, (a, b, v) in enumerate(rows[k]):
+                        lo, hi = last + 1, n - (len(rows[k]) - j) + 1
+                        c = 0 if j == 0 and a < mid[min(1, n - 1)] - 8 and hi > 0 and lo == 0 else min(range(lo, hi), key=lambda c: abs(mid[c] - (a + b) / 2))
+                        row[c], last = v.replace("|", "\\|"), c
+                    grid.append(row)
+                near = [region[k] for k in (run[0] - 1, i, run[0] - 2, i + 1) if 0 <= k < len(region) and CAPTION.match(region[k])]
+                md = "\n".join("| " + " | ".join(r) + " |" for r in grid)
+                head, _, rest = md.partition("\n")
+                yield squash(near[0]) if near else "", f"{head}\n|{' --- |' * n}\n{rest}"
+            run = []
+
+
+def pdf_page(pages, url, title):
+    page = Page(url, title=title)
+    b = Builder(page)
+    for i, (plain, layout) in enumerate(pages, 1):
+        first = next((squash(x) for x in plain.split("\n") if len(x.strip()) > 3), "")
+        b.path = [(1, f"Page {i}: {first[:80]}" if not HEADING.match(first) else f"Page {i}")]
+        for line in unwrap(powers(clean(plain))):
+            if HEADING.match(line):
+                b.flush()
+                b.path = [(1, f"Page {i}"), (2, line)]
+            else:
+                b.push(line + "\n")
+        for cap, md in pdf_tables(powers(clean(layout))):
+            b.pending.append(("table", f"Page {i} > {cap or 'table'}", b.safe((cap + "\n" if cap else "") + md)))
+        b.flush()
+    page.raw = "\n".join(p for p, _ in pages)
+    return page
+
+
 def parse_pdf(data, url):
     from pypdf import PdfReader
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
     r = PdfReader(io.BytesIO(data))
-    page = Page(url, title=squash(clean(str((r.metadata or {}).get("/Title") or ""))) or url.rsplit("/", 1)[-1])
-    b = Builder(page)
-    for i, p in enumerate(r.pages, 1):
-        try:
-            txt = p.extract_text(extraction_mode="layout") if len(r.pages) <= 60 else p.extract_text()
-        except Exception:
-            txt = ""
-        first = next((squash(x) for x in txt.split("\n") if len(x.strip()) > 3), "")
-        b.path = [(1, f"Page {i}: {first[:80]}")]
-        # Keep column gaps visible; plain squashing would run table columns together.
-        b.push(re.sub(r" {3,}", " | ", "\n".join(x.strip() for x in txt.split("\n"))) + "\n")
-        b.flush()
-    if not page.slices:
+    pages, end, late = [], time.monotonic() + 12, 0
+    for p in r.pages:
+        if time.monotonic() > end:
+            late += 1
+            continue
+        got = []
+        for kw in ({}, {"extraction_mode": "layout"}):
+            try:
+                got.append(p.extract_text(**kw))
+            except Exception:
+                got.append("")
+        pages.append(tuple(got))
+    page = pdf_page(pages, url, squash(clean(str((r.metadata or {}).get("/Title") or ""))) or url.rsplit("/", 1)[-1])
+    if late:
+        page.warn("partial", f"This PDF is long. The last {late} of {len(r.pages)} pages were not read.")
+    if len(squash(page.raw)) < 20:
         page.warn("partial", "This PDF has no readable text. It may be a scan.")
-    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.text if page.text else " ".join(s.content for s in page.slices[:3]))[:20000])
+    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.raw)[:20000])
     if not page.date and (m := re.search(r"D:(\d{4})(\d\d)(\d\d)", str((r.metadata or {}).get("/ModDate") or ""))):
         page.date = parse_date("-".join(m.groups()))
     return finish(page)
