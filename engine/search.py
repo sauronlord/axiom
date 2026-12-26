@@ -12,6 +12,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 import httpx
 from bs4 import BeautifulSoup
 
+from .library import MONTH_NAMES, encyclopedia, filings, releases, written
 from .page import DATE, parse_date, squash
 from .rank import best_sentence, bm25, role_topic, role_words, trust, words
 from .safety import scrub
@@ -21,6 +22,7 @@ log = logging.getLogger("engine")
 READ_SECONDS = 9
 SEARCH_SECONDS = 7  # for a site's own search
 CANDIDATES = 14
+RESULTS, SITE_RESULTS = 6, 10  # from one site the pages are alike, so more of them are shown
 
 
 # ---------- general web search. Each provider returns [{url, title, snippet}] ----------
@@ -183,11 +185,32 @@ def dedupe(hits):
     return out
 
 
+MAKER_ENDS = r"(?:-?lang|project|js|db|sql|soft|hq|labs|foundation|software)?"
+NEWEST = re.compile(r"\b(?:newest|latest|most recent|first (?:released|ship\w*|stable)|release dates?|initial releases?|LTS)\b", re.I)
+
+
 def maker(url, query):
-    """True when the site carries a name from the question, like github.com for GitHub Actions."""
+    """True when the site carries a name from the question, like github.com for GitHub Actions or rust-lang.org for Rust."""
     labels = (urlsplit(url).hostname or "").removeprefix("www.").split(".")
-    names = set(re.findall(r"[a-z0-9\-]{3,}", query.lower()))
-    return len(labels) > 1 and labels[-2] in names
+    if len(labels) < 2:
+        return False
+    if labels[-2] in set(re.findall(r"[a-z0-9\-]{3,}", query.lower() if not re.search(r"\s[A-Z]", query) else " ".join(re.findall(r"\b[A-Z][\w\-]*", query)).lower())):
+        return True
+    names = {n.lower() for n in re.findall(r"\b[A-Z][A-Za-z0-9]+\b", query)}
+    return any(re.fullmatch(re.escape(n) + MAKER_ENDS, labels[-2]) for n in names)
+
+
+async def announcements(client, query):
+    """The maker's own page for each release asked about, best first."""
+    async def one(name, cycle, day):
+        got = await web_search(client, f"{name} {cycle} released {MONTH_NAMES[int(day[5:7]) - 1]} {int(day[8:])}, {day[:4]} official announcement", None)
+        number = re.compile(rf"(?<!\d){re.escape(cycle).replace(chr(92) + '.', '[._-]?')}(?!\d)")
+        foreign = lambda u: bool(re.search(r"/(?!en/|js/|go/)[a-z]{2}(?:-[a-z]{2})?(?:/|$)", urlsplit(u).path))
+        early = re.compile(r"\d(?:rc|a|b)\d|release candidate|\b(?:alpha|beta|preview)\b|-(?:rc|beta|alpha)", re.I)
+        own = [h for h in got if maker(h["url"], name) and not foreign(h["url"]) and not early.search(h["url"] + " " + h["title"])]
+        return [h | {"release": (cycle, day)} for h in own if number.search(urlsplit(h["url"]).path + " " + h["title"])][:4]
+    lists = await asyncio.gather(*(one(*r) for r in await releases(client, query)), return_exceptions=True)
+    return [h for l in lists if isinstance(l, list) for h in l]
 
 
 def same_text(hits):
@@ -217,7 +240,11 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
     tasks = {asyncio.create_task(one(h)): h for h in hits}
     if not tasks:
         return
-    done, late = await asyncio.wait(tasks, timeout=seconds)
+    began = time.monotonic()
+    main = [t for t, h in tasks.items() if h.get("original")]
+    if main:  # the document asked for matters most, so the rest get only a little longer
+        await asyncio.wait(main, timeout=seconds)
+    done, late = await asyncio.wait(tasks, timeout=min(1.5, max(0, seconds - (time.monotonic() - began))) if main else seconds)
     for t in late:
         t.cancel()
     await asyncio.gather(*late, return_exceptions=True)
@@ -230,7 +257,7 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
 
 
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
-    began = time.monotonic()
+    began, newest = time.monotonic(), False
     left = lambda: max(.5, 16.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)
@@ -240,13 +267,17 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         asks = [web_search(fetcher.client, query, max_age_days, tell)]
         if role:
             asks.append(web_search(fetcher.client, f"{query} for {role}", max_age_days))
+        newest = bool(NEWEST.search(query))
         if topic := role_topic(role):
             asks.append(web_search(fetcher.client, f"{query} {topic}", max_age_days))
-        paper, *lists = await asyncio.gather(titled(fetcher.client, query), *asks, return_exceptions=True)
+        paper, report, news, *lists = await asyncio.gather(titled(fetcher.client, query), filings(fetcher.client, query), announcements(fetcher.client, query), *asks, return_exceptions=True)
         lists = [l for l in lists if isinstance(l, list)]
-        hits = referenced(query) + (paper if isinstance(paper, list) else [])
+        hits = referenced(query) + (paper if isinstance(paper, list) else []) + (report if isinstance(report, list) else []) + (news if isinstance(news, list) else [])
+        if not hits and not role:
+            hits = encyclopedia(query)
         hits += [h for group in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in group if h]
-    hits = dedupe(hits)[:CANDIDATES]
+    certain = sum(bool(h.get("original")) for h in hits)
+    hits = dedupe(hits)[:certain + 5 if certain else CANDIDATES]  # with the document itself in hand, a few others are enough
     tell("reading", len(hits))
     await read_all(fetcher, hits, account, min(seconds or READ_SECONDS, left()), tell)
 
@@ -256,6 +287,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                     if h.get("page") and h["page"].superseded_by and canon(h["page"].superseded_by) not in known])[:4]
     await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
+    listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b")
+    hits = [h for h in hits if not h.get("reference") or h.get("page") and not listing.search(h["page"].text[:700])]  # a guessed article that could not be opened
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
     hits = same_text(hits)
     if not hits:
@@ -264,8 +297,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     docs = []
     for h in hits:
         p = h.get("page")
-        h["name"] = squash(scrub(p.title if p and p.title else h["title"])[0]) or h["url"]
-        h["when"] = (p.date if p else None) or h.get("date")
+        h["name"] = squash(scrub(p.title if p and p.title and not (h.get("original") and h["title"]) else h["title"])[0]) or h["url"]
+        h["when"] = h["date"] if h.get("original") and h.get("date") else (p.date if p else None) or h.get("date")
         docs.append([(words(h["name"]), 4), (words(urlsplit(h["url"]).path), 2), (words(p.text if p else h["snippet"])[:20000], 1)])
     rel, fit = bm25(words(query), docs), bm25(role_words(role), docs)
     label = bm25(role_words(role), [d[:2] for d in docs])  # title and address: what the page is about, not what it mentions
@@ -281,13 +314,13 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         if h["when"] and (f := family(h["name"])):
             groups.setdefault((urlsplit(h["url"]).hostname, f), []).append(h)
     for g in groups.values():
-        newest = max(h["when"] for h in g)
+        last = max(h["when"] for h in g)
         for h in g:
-            if h["when"] < newest:
-                replaced.setdefault(id(h), f"A newer version dated {newest} exists.")
+            if h["when"] < last:
+                replaced.setdefault(id(h), f"A newer version dated {last} exists.")
 
     today = dt.date.today()
-    out = []
+    out, told = [], set()
     for i, h in enumerate(hits):
         p, when = h.get("page"), h["when"]
         age = (today - dt.date.fromisoformat(when)).days if when else None
@@ -305,12 +338,19 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             score -= .3
         why = []
         if not search_url:
-            if h.get("original") and p:
-                score += 1
+            if h.get("release") and p and h["release"] not in told and written(h["release"][1]).search(p.text[:200_000]):
+                told.add(h["release"])
+                score += 3
+                why.append(f"The maker's own page for {h['release'][0]}.")
+            if h.get("original") and (p or h.get("date")):  # a filing is known to exist even when it is slow to read
+                score += 2 if h.get("date") else 1
                 why.append("The original document.")
             elif maker(h["url"], query):
-                score += .35
-        if id(h) in replaced:
+                score += .6 if newest else .35
+            if h.get("reference") and p:
+                score += .3 * h["reference"] * (.3 if newest else 1)
+                t = max(t, .7)
+        if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist
             score -= 1.2
             why.append(replaced[id(h)])
         if p:
@@ -320,8 +360,14 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             if "login_required" in codes:
                 score -= .2
                 why.append("Needs a sign-in.")
-        line = best_sentence(p, query + " " + (role or "")) if p else scrub(squash(h["snippet"]))[0]
-        why.append(line or "Matches the words in the query.")
-        out.append((score, {"url": h["url"], "title": h["name"][:300], "date": when, "trust": t, "why": " ".join(why)[:300]}))
+        out.append((score, h, {"url": h["url"], "title": h["name"][:300], "date": when, "trust": t, "why": why}))
     out.sort(key=lambda x: -x[0])
-    return [r for _, r in out[:10]]
+    out = out[:SITE_RESULTS if search_url else RESULTS]
+
+    def reasons():
+        for n, (_, h, r) in enumerate(out):
+            p = h.get("page")
+            line = best_sentence(p, query + " " + (role or "")) if p and left() > 1 and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
+            r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:150]
+    await asyncio.to_thread(reasons)
+    return [r for *_, r in out]

@@ -210,8 +210,36 @@ def squash(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def tidy(grid):
+    """Joins columns that only exist for layout: a value repeated across a span, a "$" on its own, an empty gap."""
+    w = max(map(len, grid))
+    grid = [g + [""] * (w - len(g)) for g in grid]
+    out = [[g[0]] for g in grid]
+    for c in range(1, w):
+        joined = []
+        for g, row in zip(grid, out):
+            a, b = row[-1], g[c]
+            if a == b or not b or a.lstrip("$€£¥( ") == b:
+                joined.append(a)
+            elif not a:
+                joined.append(b)
+            elif re.fullmatch(r"[$€£¥(\s]+", a) and re.match(r"[\d(.\-—–]", b):
+                joined.append(a + b)
+            elif re.fullmatch(r"[)%\s]+", b):
+                joined.append(a if a.endswith(b) else a + b)
+            else:
+                break
+        if len(joined) == len(grid):
+            for row, v in zip(out, joined):
+                row[-1] = v
+        else:
+            for g, row in zip(grid, out):
+                row.append(g[c])
+    return [[re.sub(r"\(\s+(?=[\d$])", "(", v) for v in row] for row in out]
+
+
 def table_md(t):
-    grid, spans = [], {}
+    grid, spans, wide = [], {}, 0
     for r, tr in enumerate(x for x in t.find_all("tr") if x.find_parent("table") is t):
         row, c = [], 0
         cells = iter(tr.find_all(["td", "th"], recursive=False))
@@ -228,6 +256,7 @@ def table_md(t):
             val = squash(cell.get_text(" ")).replace("|", "\\|")
             if not val and (img := cell.find("img", alt=True)):
                 val = img["alt"]
+            wide += str(cell.get("colspan", "")) not in ("", "1")
             n = lambda k: max(1, min(100, int(cell.get(k)) if str(cell.get(k, "")).isdigit() else 1))
             for dr in range(n("rowspan")):
                 for dc in range(n("colspan")):
@@ -236,6 +265,8 @@ def table_md(t):
     grid = [g for g in grid if any(g)]
     if not grid:
         return ""
+    if wide > len(grid):  # nearly every row spans columns, as in company filings
+        grid = tidy(grid)
     w = max(map(len, grid))
     lines = ["| " + " | ".join(g + [""] * (w - len(g))) + " |" for g in grid]
     return "\n".join([lines[0], "|" + " --- |" * w, *lines[1:]])
@@ -270,6 +301,18 @@ class Builder:
         self.n += 1
         title = squash(self.safe(title))[:160] or kind.title()
         self.page.slices.append(Slice(f"{kind[0]}{self.n}-{slug(title)}", kind, title, content))
+
+    def line_above(self):
+        """The short line just before a table, which names it on pages without real headings."""
+        for x in [x for x in "".join(self.buf[-60:]).replace("\x02", "").replace("\x03", "").split("\n") if x.strip()][:-6:-1]:
+            x = squash(x)
+            if re.fullmatch(r"(?i)table of contents|index|\d+", x):
+                continue
+            if x.startswith(("|", "[Table")) or len(x) > 140:
+                return None
+            if len(x) > 5 and not re.match(r"[(\d]|.*[.;:,]$", x) and re.search(r"[A-Za-z]{4}", x):
+                return x
+        return None
 
     def flush(self):
         raw = "".join(self.buf)
@@ -309,6 +352,7 @@ class Builder:
                 self.flush()
                 lvl, t = int(n[1]), re.sub(r"\s*[#¶]+$", "", squash(ch.get_text(" ")))
                 if t:
+                    self.page.signals["headed"] = True
                     self.path = [p for p in self.path if p[0] < lvl] + [(lvl, t)]
             elif n == "dl" and len(ch.get_text()) > 250 * max(1, len(ch.find_all("dt"))):
                 # Reference pages describe one setting per term, so each term is its own slice.
@@ -327,7 +371,7 @@ class Builder:
             elif n == "table" and not ch.find("table") and len(ch.find_all("tr")) > 1 and len(ch.find_all(["td", "th"])) > 2:
                 md = self.safe(table_md(ch))
                 cap = ch.find("caption")
-                name = squash(cap.get_text(" ")) if cap else f"{self.title()} (table)"
+                name = squash(cap.get_text(" ")) if cap else self.line_above() if not self.path and self.line_above() else f"{self.title()} (table)"
                 if md:
                     self.pending.append(("table", name, (f"{name}\n" if cap else "") + md))
                     self.newline()
@@ -397,7 +441,10 @@ def find_replacement(soup, page):
             continue
         page.warn("outdated", scrub("This page says: " + t)[0] or "This page says it is outdated.")
         if a:
-            page.superseded_by = urljoin(page.url, a["href"])
+            try:
+                page.superseded_by = urljoin(page.url, a["href"])
+            except ValueError:
+                pass
         return
 
 
@@ -426,9 +473,17 @@ def parse_html(html, url):
     page.date = find_date(soup, squash(text))
     find_replacement(soup, page)
     base = soup.find("base", href=True)
-    root = urljoin(url, base["href"]) if base else url
+    root = url
+    if base:
+        try:
+            root = urljoin(url, base["href"])
+        except ValueError:
+            pass
     for a in body.find_all("a", href=True):
-        u = urljoin(root, a["href"].strip())
+        try:
+            u = urljoin(root, a["href"].strip())
+        except ValueError:  # a broken address, such as http://[
+            continue
         if u.startswith(("http://", "https://")):
             page.links.append((u.split("#")[0], squash(a.get_text(" "))[:200]))
     size = len(squash(text))
@@ -440,6 +495,7 @@ def parse_html(html, url):
         page.warn("partial", "This page is built by scripts in a browser, so its content could not be read.")
     low = text.lower()
     page.signals = {
+        "headed": page.signals.get("headed", False),
         "thin": shell or n_scripts > 0 and main < 300,  # worth a look in a real browser
         "size": main,
         "affiliate": len(re.findall(r"affiliate links?|affiliate disclosure|sponsored (?:post|content|by)|we (?:may )?earn (?:a |an )?(?:small )?(?:affiliate )?commission|promo code|coupon code", low)),

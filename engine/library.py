@@ -1,0 +1,244 @@
+"""Places worth asking directly: the US company filings archive, and Wikipedia for tables and well-known things.
+
+A web search tends to return pages that talk about a filing or a table. These lookups go to the document itself.
+Both are free and need no key.
+"""
+import datetime as dt
+import re
+import time
+from urllib.parse import quote
+
+from bs4 import BeautifulSoup
+
+from .page import parse_date
+
+MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+DAY = re.compile(rf"\b(?:(?:{MONTHS}) \d{{1,2}},? \d{{4}}|\d{{1,2}} (?:{MONTHS}) \d{{4}}|\d{{4}}-\d\d-\d\d)\b")
+
+# ---------- company filings ----------
+FILING = re.compile(r"\b(?:10-?[KQ]|20-?F|annual report|quarterly report|balance sheets?|income statement|cash flow statement|statements? of (?:financial|operations|income|cash|earnings)|SEC filing|FY ?\d{2,4}|fiscal (?:year )?\d{4})\b", re.I)
+FORM = re.compile(r"\b(10-?[KQ]|20-?F)\b", re.I)
+ENDINGS = set("inc corp corporation co company companies ltd limited plc llc lp sa nv ag the com new de md holdings holding group trust incorporated".split())
+COMPANIES = {"at": 0, "names": {}, "tickers": {}}
+
+
+def plain_name(text):
+    """The words of a company's name, without endings such as Inc."""
+    ws = re.findall(r"[a-z0-9&]+", re.sub(r"['’]s?\b", "", text.lower()).replace(".com", " ").split("/")[0])
+    while len(ws) > 1 and ws[-1] in ENDINGS:
+        ws.pop()
+    return tuple(ws[1:] if len(ws) > 1 and ws[0] == "the" else ws)
+
+
+async def companies(client):
+    if time.monotonic() - COMPANIES["at"] > 86400 or not COMPANIES["names"]:
+        r = await client.get("https://www.sec.gov/files/company_tickers.json", timeout=6)
+        r.raise_for_status()
+        names, tickers = {}, {}
+        for x in r.json().values():  # largest first, so a shared name means the larger company
+            if n := plain_name(x["title"]):
+                names.setdefault(n, x["cik_str"])
+            tickers.setdefault(x["ticker"], x["cik_str"])
+        COMPANIES.update(at=time.monotonic(), names=names, tickers=tickers)
+    return COMPANIES
+
+
+def which_company(query, known):
+    """The company the question names. The longest name wins, and it must be written as a name."""
+    raw = re.findall(r"[A-Za-z0-9&]+", re.sub(r"['’]s?\b", "", query).replace(".com", " "))
+    low, best = [w.lower() for w in raw], None
+    for a in range(len(raw)):
+        if not (raw[a][0].isupper() or raw[a][0].isdigit()):
+            continue
+        for b in range(min(len(raw), a + 6), a, -1):
+            if best and b - a <= best[0]:
+                break
+            if (cik := known["names"].get(tuple(low[a:b]))) and (b - a > 1 or len(raw[a]) > 2):
+                best = (b - a, cik)
+                break
+    if best:
+        return best[1]
+    return next((known["tickers"][w] for w in raw if w.isupper() and len(w) > 2 and w in known["tickers"]), None)
+
+
+def asked_period(query):
+    """(exact date or None, fiscal year or None)"""
+    days = [d for m in DAY.finditer(query) if (d := parse_date(m[0]))]
+    m = re.search(r"\b(?:FY ?|fiscal (?:year )?)(\d{4}|\d{2})\b", query, re.I) or re.search(r"\b((?:19|20)\d\d)(?:['’]s)? (?:Form )?(?:10-?[KQ]|20-?F|annual|quarterly)", query, re.I) \
+        or re.search(r"\b((?:19|20)\d\d)\b", query)
+    return max(days, default=None), int(m[1]) + (2000 if len(m[1]) == 2 else 0) if m else None
+
+
+def pick_filings(rows, form, day, year):
+    """The filings that cover the period asked about: [(period end, accession number, main file)]"""
+    rows = [r for r in rows if r[0] == form and r[1]] or [r for r in rows if r[0] in ("20-F", "40-F") and r[1] and form == "10-K"]
+    if day:
+        gap = lambda r: abs((dt.date.fromisoformat(r[1]) - dt.date.fromisoformat(day)).days)
+        if near := [r for r in rows if gap(r) <= 10]:
+            return [min(near, key=gap)[1:]]
+        # A balance sheet also shows the year before, so the next report still has the figure.
+        if later := [r for r in rows if r[1] > day and gap(r) < 400]:
+            return [min(later, key=gap)[1:]]
+    if year:
+        # A year that ends in January or February may be called by either number.
+        same = [r[1:] for r in rows if r[1][:4] == str(year)]
+        early = [r[1:] for r in rows if r[1][:4] == str(year + 1) and r[1][5:7] in ("01", "02")]
+        return (early + same)[:2] if form == "10-K" else same[:3]
+    return [r[1:] for r in rows[:1]]
+
+
+async def filings(client, query):
+    """The report itself, from the SEC's archive, when a question is about a company's accounts."""
+    if not FILING.search(query):
+        return []
+    cik = which_company(FORM.sub(" ", query), await companies(client))
+    if not cik:
+        return []
+
+    async def table(name):
+        r = await client.get(f"https://data.sec.gov/submissions/{name}", timeout=6)
+        r.raise_for_status()
+        return r.json()
+    data = await table(f"CIK{cik:010d}.json")
+    as_rows = lambda f: list(zip(f["form"], f["reportDate"], f["accessionNumber"], f["primaryDocument"]))
+    m, (day, year) = FORM.search(query), asked_period(query)
+    form = m[1].upper().replace("-", "").replace("10", "10-").replace("20", "20-") if m else "10-Q" if re.search(r"quarterly report", query, re.I) else "10-K"
+    got = pick_filings(as_rows(data["filings"]["recent"]), form, day, year)
+    exact = bool(got) and (not day or abs((dt.date.fromisoformat(got[0][0]) - dt.date.fromisoformat(day)).days) <= 10)
+    if not exact and (y := int(day[:4]) if day else year):
+        for old in data["filings"]["files"]:
+            if old["filingFrom"][:4] <= str(y + 1) and old["filingTo"][:4] >= str(y):
+                got = pick_filings(as_rows(await table(old["name"])), form, day, year) or got
+    out = []
+    for end, number, main in got:
+        folder = f"https://www.sec.gov/Archives/edgar/data/{cik}/{number.replace('-', '')}/"
+        title = f"{data['name']} {form} for the period ended {end}"
+        # Some companies put the accounts in an "annual report to shareholders" filed beside the form.
+        for extra in await exhibits(client, folder, number):
+            out.append({"url": extra, "title": f"{title}, annual report (exhibit 13)", "snippet": "", "original": True, "date": end})
+        out.append({"url": folder + main, "title": title, "snippet": "", "original": True, "date": end})
+    return out[:3]
+
+
+async def exhibits(client, folder, number):
+    try:
+        r = await client.get(f"{folder}{number}-index.htm", timeout=4)
+        rows = BeautifulSoup(r.text, "lxml").find_all("tr") if r.status_code == 200 else []
+    except Exception:
+        return []
+    out = []
+    for tr in rows:
+        cells = [c.get_text(" ", strip=True) for c in tr.find_all("td")]
+        a = tr.find("a", href=re.compile(r"\.html?$"))
+        if a and any(re.fullmatch(r"EX-13(?:\.\d+)?", c) for c in cells):
+            out.append(folder + a["href"].rsplit("/", 1)[-1])
+    return out[:1]
+
+
+# ---------- Wikipedia ----------
+SMALL = r"(?:of|the|de|du|la|le|for|and|on|in|at|d['’])"
+PHRASE = re.compile(rf"(?:\b(?:19|20)\d\d )?\b[A-Z][\w'’.\-]*(?:(?: {SMALL}){{0,2}} (?:[A-Z][\w'’.\-]*|(?:19|20)\d\d))*(?: (?:19|20)\d\d)?")
+KEYS = re.compile(r"\b(?:medal|medals|table|census|population|standings|ranking|rankings|championship|cup|election|list|record|records|centuries|season|qualification|discography|episodes)\b", re.I)
+OPENERS = re.compile(r"^(?:In|Per|From|Using|Use|What|Which|Who|When|Where|How|As|Give|The|On|At|Does|Did|Is|Are|Was|Were|A|An|Label|Answer|Report|Cite|Do|For|Name|Per)\b\s*")
+
+
+def phrases(query):
+    """The names a question uses, such as "2016 Canadian census" or "Golden Gate Bridge"."""
+    out = []
+    for m in PHRASE.finditer(query):
+        t = m[0]
+        while (cut := OPENERS.sub("", t)) != t and cut:
+            t = cut
+        t = re.sub(r"['’]s$", "", t.strip(" .,"))
+        if t and not OPENERS.fullmatch(t + " ") and len(t) > 2 and not re.fullmatch(rf"\d{{4}}|(?:{MONTHS})(?: \d+)?", t) and t not in out:
+            out.append(t)
+    return out
+
+
+def encyclopedia(query):
+    """Articles that may exist about the things a question names, likeliest first. One that does not exist is dropped when it is opened."""
+    best, keys = {}, {k.lower() for k in KEYS.findall(query)}
+    for n in phrases(query):
+        short = re.search(r"\b(?:19|20)\d\d [A-Z].*", n)  # "Rio 2016 Summer Olympics" is listed as "2016 Summer Olympics"
+        moved = re.fullmatch(r"(.+?) ((?:19|20)\d\d)", n)
+        t = short[0] if short else f"{moved[2]} {moved[1]}" if moved else n
+        if not re.search(r"\d{4}", t):
+            guesses = [(t, 1 + .1 * min(4, len(t.split())))]  # "Golden Gate Bridge" says more than "Kenya"
+        else:
+            guesses = [(t, 2)]
+            if keys & {"medal", "medals"}:
+                guesses.append((f"{t} medal table", 3))
+            if "census" in keys and "census" not in t.lower():
+                guesses.append((f"{t} census", 3))
+        for g, k in guesses:
+            best[g] = max(k, best.get(g, 0))
+    order = sorted(best.items(), key=lambda x: -x[1])[:5]
+    return [{"url": "https://en.wikipedia.org/wiki/" + quote(t.replace(" ", "_"), safe="()_,'"), "title": t, "snippet": "", "reference": k} for t, k in order]
+
+
+NEWEST = re.compile(r"\b(?:newest|latest|most recent|current|first (?:released|ship\w*|stable)|(?:initial|final|stable|general) releases?|release dates?|released|came out|LTS)\b", re.I)
+COUNTS = {"two": 2, "three": 3, "2": 2, "3": 3}
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+products = {}
+
+
+def as_of(query):
+    """The day a question asks to be answered for: "As of March 1, 2025, ...\""""
+    m = re.search(r"\bas (?:of|at) (?:(\d{4}-\d\d-\d\d)|([A-Z][a-z]+) (\d{1,2}),? (\d{4})|(\d{1,2}) ([A-Z][a-z]+) (\d{4}))", query, re.I)
+    if not m:
+        return None
+    if m[1]:
+        return m[1]
+    month, day, year = (m[2], m[3], m[4]) if m[2] else (m[6], m[5], m[7])
+    return f"{year}-{MONTH_NAMES.index(month.title()) + 1:02d}-{int(day):02d}" if month.title() in MONTH_NAMES else None
+
+
+def written(day):
+    """The usual ways to write a date, to look for it in a page."""
+    y, m, d = day.split("-")
+    name = MONTH_NAMES[int(m) - 1]
+    return re.compile(rf"{day}|\b(?:{name}|{name[:3]}\.?) 0?{int(d)}(?:st|nd|rd|th)?,? {y}|\b0?{int(d)}(?:st|nd|rd|th)?[ -](?:{name}|{name[:3]})\.?,?[ -]{y}|{y}/{m}/{d}", re.I)
+
+
+def which_product(query, slugs):
+    """The product a question names, written with a capital as names are: (its short name, how the question writes it)"""
+    best = None
+    for m in re.finditer(r"\b[A-Z][\w.+#]*", query):
+        said = query[m.start():].split()
+        for n in (3, 2, 1):
+            text = re.sub(r"[,;:?!]|\.$|'s$", "", " ".join(said[:n]))
+            for slug in (text.lower().replace(" ", "-").replace(".", ""), text.lower().replace(" ", "-"), text.lower().replace(" ", "")):
+                if slug in slugs and (best is None or len(slug) > len(best[0])):
+                    best = (slug, text)
+    return best
+
+
+def pick_releases(rows, query, day=None):
+    """The release lines asked about, newest first: the ones named, or the newest that were out on the day."""
+    rows = [(str(r["cycle"]), r["releaseDate"], bool(r.get("lts"))) for r in rows if isinstance(r.get("releaseDate"), str)]
+    named = [r for r in rows if re.search(rf"(?<![\d.]){re.escape(r[0])}(?![\d]|\.\d)", re.sub(r"\b(?:19|20)\d\d\b|\b(?:" + MONTHS + r") \d{1,2}\b", " ", query)) and ("." in r[0] or re.search(rf"[A-Za-z+#] {r[0]}\b", query))]
+    if named:
+        return named[:2]
+    out = [r for r in rows if r[1] <= (day or dt.date.today().isoformat())]
+    if re.search(r"\bLTS\b|long[- ]term", query):
+        out = [r for r in out if r[2]]
+    if m := re.search(r"\b(\d+)\.x\b", query):
+        out = [r for r in out if r[0].split(".")[0] == m[1]]
+    m = re.search(r"\b(two|three|2|3) (?:\w+ ){0,2}(?:newest|latest|most recent)|\b(?:newest|latest|most recent) (two|three|2|3)\b", query, re.I)
+    return sorted(out, key=lambda r: r[1], reverse=True)[:COUNTS[(m[1] or m[2]).lower()] if m else 1]
+
+
+async def releases(client, query):
+    """Which releases a question is about, from the public calendar at endoflife.date. The maker's own page is still what gets cited."""
+    if not NEWEST.search(query) or not re.search(r"\b(?:versions?|releases?d?|series|LTS|ship\w*)\b", query):
+        return []
+    if not products:
+        r = await client.get("https://endoflife.date/api/all.json", timeout=5)
+        r.raise_for_status()
+        products.update(dict.fromkeys(r.json()))
+    found = which_product(query, products)
+    if not found:
+        return []
+    r = await client.get(f"https://endoflife.date/api/{found[0]}.json", timeout=5)
+    r.raise_for_status()
+    return [(found[1], cycle, day) for cycle, day, _ in pick_releases(r.json(), query, as_of(query))]

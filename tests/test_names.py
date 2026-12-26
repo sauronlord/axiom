@@ -159,3 +159,8 @@ def test_the_best_line_of_a_whole_slice_is_known():
     s = get_slice(p, outline(p, "Boxes Standard price per million requests", 40)[0]["slice_id"])
     assert best_line(p, "Boxes Standard price per million requests", s).startswith("| Standard |")
     assert best_line(p, "zzzz", s) == ""
+
+
+def test_a_word_that_starts_a_sentence_is_not_a_missing_name():
+    p = page("<h1>Rivers</h1><p>The Severn is 354 km long.</p>")
+    assert missing_names(p, "How long is the Severn? Use the main table. Give the length.") == []
