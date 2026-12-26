@@ -229,7 +229,7 @@ def key_lines(page, query, dates=()):
 # ---------- "the architect who designed X": the person is on X's page, the birth year on the person's own ----------
 PERSON = r"((?:[A-Z][\w'’\-]*\.?|[A-Z]\.(?: ?[A-Z]\.)*)(?: (?:(?:de|van|von|da|di|del|la|le|der|den|bin|ibn) ){0,2}(?:[A-Z][\w'’\-]+|[A-Z]\.)){1,3})"
 WHO = {
-    "name": [rf"\b(?:(?:re)?named|name) (?:\w+ )?(?:after|for|in hono[u]?r of|from|comes from)\b[^.;\n]{{0,90}}?\b{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:\w+ )?gave (?:the \w+ |it )?(?:his|her|its) name"],
+    "name": [rf"\b(?:(?:(?:re)?named|name) (?:\w+ )?(?:after|for|in hono[u]?r of|from|comes from)|(?:re)?named (?:[\w'’\-]+ ){{1,6}}(?:after|in hono[u]?r of))\b[^.;\n]{{0,90}}?\b{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:\w+ )?gave (?:the \w+ |it )?(?:his|her|its) name"],
     "make": [rf"\b(?:invented|created|founded|established|built|composed|written|painted|discovered) (?:\w+ ){{0,3}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Inventors?|Creators?|Founders?|Founded by|Discovered by|Composers?|Artists?) \| {PERSON}", rf"\b(?:inventor|creator|founder|composer|discoverer) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:inventor|creator|founder)|(?:invented|founded|discovered) (?:the|it))"],
     "design": [rf"\b(?:designed|design) (?:\w+ ){{0,2}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Architects?|Architect\(s\)|Designers?|Designed by) \| {PERSON}", rf"\b(?:architect|designer|sculptor) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:architect|designer)|designed (?:the|it))"],
 }
@@ -264,7 +264,7 @@ def which_thing(texts, query):
             for m in form.finditer(t):
                 around = t[max(0, m.start() - 60):m.end() + 100]  # said about this place, not about another one
                 name = re.sub(r"^(?:The|At|In|But|And|With) ", "", m[1])
-                if (place == "world" or place.lower() in around.lower()) and name.lower() not in (place.lower(), sort.lower()):
+                if (place == "world" or place.lower() in around.lower()) and name.lower() not in (place.lower(), sort.lower(), "it", "this", "that", "they", "he", "she", "there", "here", "which", "these", "its"):
                     got.add(name)
         for name in got:
             votes[name] = votes.get(name, 0) + 1 + .5 * (sort.lower() in name.lower())
@@ -306,7 +306,8 @@ def someone(pages, query, kind, thing=""):
                     continue
                 around = len(known & set(words(text[max(0, m.start() - 120):m.end() + 60])))
                 called = any(w in roles for w in re.findall(r"[a-z]+", text[max(0, m.start(1) - 25):m.start(1)].lower())) or m[0].startswith("| ")
-                got[who] = max(got.get(who, 0), (1 + .1 * around ** 2) * (1 + called))
+                shares = kind == "name" and bool(set(words(who)) & (set(words(thing)) or about))  # Murray River: George Murray, and not someone a street in a town on it is named after
+                got[who] = max(got.get(who, 0), (1 + .1 * around ** 2) * (1 + called) * (1 + 2 * shares))
         for who, v in got.items():
             votes[who] = votes.get(who, 0) + ours * v
     return max(votes, key=votes.get) if votes else None

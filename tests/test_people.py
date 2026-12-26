@@ -166,3 +166,13 @@ def test_who_designed_it_gives_one_row_and_not_the_whole_box():
     from engine.rank import get_slice, outline
     text = get_slice(page, outline(page, "Orr Bridge original designer", 1)[0]["slice_id"]).content
     assert "| Designer | Ada Quill |" in text and "Suspension bridge |" not in text and "Span 9" not in text and "is a road bridge" in text
+
+
+def test_a_namesake_shares_the_name_of_the_thing():
+    from engine.facts import someone, which_thing
+    p = parse_html("<title>Quarrow River</title><h1>Quarrow River</h1><p>The Quarrow River is the longest river in Orland. It is the longest river in Orland by far.</p>"
+                   "<p>Hume reached it in 1830 and named it the Quarrow River in honour of the then British Secretary of State for War, Sir George Quarrow, and went on.</p>"
+                   "<h2>Towns</h2><p>One town by the river has a Jane Street, named in honour of Jane Carlow, the wife of the longest serving man of the river.</p>", "https://x.test/quarrow")
+    q = "birth year of the man the longest river in Orland is named after"
+    assert which_thing([p.text], q) == "Quarrow River"
+    assert someone([p], q, "name", "Quarrow River") == someone([p], q, "name") == "George Quarrow"
