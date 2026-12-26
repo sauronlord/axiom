@@ -8,7 +8,8 @@ import time
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
 
 log = logging.getLogger("engine")
-BIG = 100_000  # bytes; smaller pages are read faster than they are handed over
+NOW, SOON, LATER, IDLE = range(4)  # how urgent a piece of work is: a search is nearly done, a page someone waits for, a part of a PDF, a page whose reader has left
+BIG = 30_000  # bytes; smaller pages are read faster than they are handed over
 
 
 def leave_with(parent):
@@ -22,8 +23,9 @@ def leave_with(parent):
 
 class Workers:
     def __init__(self, most=None):
-        self.most = most if most is not None else max(0, min(6, (os.cpu_count() or 2) - 2))
+        self.most = most if most is not None else max(0, min(8, (os.cpu_count() or 2) - 2))
         self.pool, self.lives = None, 3
+        self.busy, self.waiting = [], []  # the urgency of each piece under way, and [(urgency now, its turn)] of the rest
 
     def start(self):
         """Starts the helpers ahead of the first search."""
@@ -32,9 +34,41 @@ class Workers:
             for _ in range(self.most):
                 self.pool.submit(warm).add_done_callback(lambda f: f.cancelled() or f.exception())
 
-    async def run(self, work, size, *args):
-        """work(*args) in a helper, or in a thread when it is small or the helpers are not available."""
-        if self.most and size > BIG:
+    async def run(self, work, size, *args, urgent=lambda: SOON):
+        """work(*args) in a helper, or in a thread when it is small or the helpers are not available.
+        `urgent()` is asked again each time a helper is free, since a page matters less once its reader has left."""
+        if not self.most or size <= BIG:
+            return await asyncio.to_thread(work, *args)
+        turn = asyncio.get_running_loop().create_future()
+        self.waiting.append((urgent, turn))
+        self.next()
+        try:
+            level = await turn
+        except asyncio.CancelledError:
+            self.waiting = [w for w in self.waiting if w[1] is not turn]
+            if turn.done() and not turn.cancelled():
+                self.busy.remove(turn.result())
+                self.next()
+            raise
+        try:
+            return await self.help(work, *args)
+        finally:
+            self.busy.remove(level)
+            self.next()
+
+    def next(self):
+        """Gives the free helpers to whatever is most urgent. Two are kept from PDFs and forgotten pages, which take long."""
+        while self.waiting and len(self.busy) < max(1, self.most):
+            level, n = min((urgent(), n) for n, (urgent, _) in enumerate(self.waiting))
+            if level >= LATER and self.busy and sum(b >= LATER for b in self.busy) >= self.most - 2:
+                return
+            _, turn = self.waiting.pop(n)
+            if not turn.done():
+                self.busy.append(level)
+                turn.set_result(level)
+
+    async def help(self, work, *args):
+        if self.most:
             pool = self.pool
             try:
                 self.start()

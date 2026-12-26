@@ -45,6 +45,9 @@ class Page:
     raw: str = ""  # everything a plain fetch would hand the agent
     signals: dict = field(default_factory=dict)
 
+    def __getstate__(self):
+        return {k: v for k, v in self.__dict__.items() if k != "ranked"}  # what rank_all keeps is large and of no use in another process
+
     def warn(self, code, detail):
         w = {"code": code, "detail": detail[:300]}
         if w not in self.warnings:

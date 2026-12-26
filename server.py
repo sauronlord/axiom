@@ -92,7 +92,6 @@ class Open(Call):
 async def life(app):
     app.state.fetcher = Fetcher()
     app.state.fetcher.workers.start()
-    app.state.fetcher.papers.start()
     early = [asyncio.create_task(load(app.state.fetcher.client)) for load in (load_prizes, companies, load_products)]  # so that the first question about one need not wait
     for t in early:
         t.add_done_callback(lambda t: t.cancelled() or t.exception())
@@ -185,6 +184,11 @@ def not_there(page, query):
     return [{"code": "other", "detail": f"The text read from this page never mentions {names}, so the parts listed may be about something else."}]
 
 
+def parts_and_gaps(page, query, view, dates):
+    """(the parts to list, warnings about names the page never uses)"""
+    return listing(make_outline(page, view, OUTLINE, dates)), not_there(page, query)
+
+
 @app.post("/inspect")
 async def do_inspect(r: Inspect, req: Request):
     account = check(r)
@@ -193,10 +197,10 @@ async def do_inspect(r: Inspect, req: Request):
         fetcher = req.app.state.fetcher
         page, dates = await asyncio.gather(fetcher.page(r.url, account), release_dates(fetcher.client, r.query))
         # The exact sentence or row first, then whole sections, best match first.
-        return page, listing(await asyncio.to_thread(make_outline, page, role_view(r.query, asked_as(r.url, r.query)), OUTLINE, dates))
-    page, outline = await within(CALL_SECONDS, read(), lambda: req.app.state.fetcher.large(r.url, account))
-    warnings = page.warnings + not_there(page, r.query)
-    while size([outline, warnings]) > 60_000:
+        return page, *await fetcher.aside(parts_and_gaps, page, r.query, role_view(r.query, asked_as(r.url, r.query)), dates)
+    page, outline, gone = await within(CALL_SECONDS, read(), lambda: req.app.state.fetcher.large(r.url, account))
+    warnings = page.warnings + gone
+    while outline and size([outline, warnings]) > 60_000:
         outline.pop()
     shown = sum("~" not in s["slice_id"] for s in outline)
     if shown < len(page.slices):

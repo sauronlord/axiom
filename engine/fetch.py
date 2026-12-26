@@ -17,7 +17,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .page import Page, parse_html, parse_pdf, parse_text
-from .workers import Workers
+from .workers import IDLE, LATER, NOW, SOON, Workers
 
 log = logging.getLogger("engine")
 MAX_BYTES = 40_000_000
@@ -66,7 +66,7 @@ class Fetcher:
     def __init__(self):
         from .browser import Browser
         self.cache, self.jars, self.locks, self.interim, self.going, self.jobs, self.browser = {}, {}, {}, {}, {}, {}, Browser()
-        self.workers, self.papers = Workers(), Workers(max(2, min(6, (os.cpu_count() or 4) // 2)))
+        self.workers = Workers()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), headers={
             "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,application/pdf,text/markdown,*/*;q=0.5",
             "Accept-Language": "en"}, limits=httpx.Limits(max_connections=60))
@@ -77,7 +77,6 @@ class Fetcher:
         await self.client.aclose()
         await self.browser.close()
         self.workers.stop()
-        self.papers.stop()
 
     async def raw(self, url, account=None, method="GET", data=None, jar=None, until=None, job=None):
         """Follows redirects by hand so every hop is checked and cookies stay on their origin.
@@ -180,7 +179,12 @@ class Fetcher:
         if key not in self.going:
             job = self.going[key] = asyncio.create_task(self.load(url, account, key))
             job.add_done_callback(lambda t: (self.going.pop(key, None), self.jobs.pop(key, None), t.cancelled() or t.exception()))
-        return await asyncio.shield(self.going[key])
+        job = self.jobs.setdefault(key, {})
+        job["readers"] = job.get("readers", 0) + 1
+        try:
+            return await asyncio.shield(self.going[key])
+        finally:
+            job["readers"] -= 1
 
     def also(self, page, account=None):
         """The caller is given the page's final address, so the page is kept under that one too."""
@@ -204,9 +208,9 @@ class Fetcher:
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
         if body[:5] == b"%PDF-" or "pdf" in ctype:
-            page = await self.paper(final, body, max(20 if job.get("large") else 3, 15 - (time.monotonic() - began)))  # a large source is given more time, and half of it is no use
+            page = await self.paper(job, final, body, max(20 if job.get("large") else 3, 15 - (time.monotonic() - began)))  # a large source is given more time, and half of it is no use
         else:
-            page = await self.workers.run(self.parse, len(body), final, ctype, body, enc)
+            page = await self.workers.run(self.parse, len(body), final, ctype, body, enc, urgent=lambda: SOON if job.get("readers") else IDLE)
         if page.signals.get("thin") and status < 400 and (left := min(8, 16 - (time.monotonic() - began))) > 2:
             self.interim[key] = page  # used if the caller runs out of time first
             page = await self.rendered(final, page, account, jar, left)
@@ -227,12 +231,15 @@ class Fetcher:
             self.cache[key] = (time.monotonic(), page)
         return page
 
-    async def paper(self, url, body, seconds):
-        """PDFs have helpers of their own, so that a long one never keeps web pages waiting."""
+    async def paper(self, job, url, body, seconds):
         try:
-            return await parse_pdf(lambda work, *args: self.papers.run(work, math.inf, *args), body, url, seconds)
+            return await parse_pdf(lambda work, *args: self.workers.run(work, math.inf, *args, urgent=lambda: LATER if job.get("readers") else IDLE), body, url, seconds)
         except Exception:
             raise EngineError("unsupported", "This PDF could not be read.")
+
+    async def aside(self, work, page, *args):
+        """work(page, *args) away from the main process when the page is long, so that everyone else's searches go on meanwhile."""
+        return await self.workers.run(work, len(page.raw), page, *args, urgent=lambda: NOW)
 
     async def rendered(self, url, plain, account, jar, seconds):
         cookies = {}

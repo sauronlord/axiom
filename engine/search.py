@@ -406,6 +406,12 @@ def asked_as(url, query):
     return ASKED_AS.get((canon(url), query))
 
 
+def glance(page, query, role, dates):
+    """(the id of the part that answers best, the line that answers best)"""
+    first = outline(page, query, 1)
+    return first[0]["slice_id"] if first else "", best_sentence(page, f"{query} {role or ''}".strip(), dates)
+
+
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
     began, newest = time.monotonic(), False
     left = lambda: max(.5, 15.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
@@ -515,6 +521,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
 
     docs = []
     for h in hits:
+        await asyncio.sleep(0)  # lets the other searches go on
         p = h.get("page")
         h["name"] = squash(scrub(p.title if p and p.title and not (h.get("original") and h["title"]) else h["title"])[0]) or h["url"]
         h["when"] = h["date"] if h.get("original") and h.get("date") else (p.date if p else None) or h.get("date")
@@ -538,16 +545,22 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             if h["when"] < last:
                 replaced.setdefault(id(h), f"A newer version dated {last} exists.")
 
-    def rowed(h):  # the article on a dated event has the very row asked for: "2018 FIFA World Cup" and Belgium's line in its table
-        first = outline(h["page"], query, 1)
-        return bool(first) and bool(re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]))
+    dates = list(dict.fromkeys(h["release"] for h in hits if h.get("release")))
+    looks = {}
+
+    async def look(h):
+        if id(h) not in looks:
+            looks[id(h)] = await getattr(fetcher, "aside", asyncio.to_thread)(glance, h["page"], query, role, dates)
+        return looks[id(h)]
+
+    async def rowed(h):  # the article on a dated event has the very row asked for: "2018 FIFA World Cup" and Belgium's line in its table
+        return bool(re.match(r"t\d+[^~+]*~[\d.]+$", (await look(h))[0]))
     exact = set()
     if not search_url and not role and (ASKS_TABLE.search(query) or asks_column(query)):
         for h in [h for h in hits if (h.get("reference") or 0) >= 2 and h.get("page")][:2]:
-            if left() > 3 and await asyncio.to_thread(rowed, h):
+            if left() > 3 and await rowed(h):
                 exact.add(id(h))
 
-    dates = list(dict.fromkeys(h["release"] for h in hits if h.get("release")))
     today = dt.date.today()
     out, told = [], set()
     for i, h in enumerate(hits):
@@ -645,7 +658,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         out.insert(1, out.pop(at))
     out = out[:SITE_RESULTS if search_url else RESULTS]
 
-    def certain():
+    async def certain():
         """How many results are worth a reader's time: when the first is the very source asked for, the others only cost more to read."""
         h = out[0][1]
         p = h.get("page")
@@ -658,19 +671,17 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         if id(h) in exact:
             return 1
         if (h.get("reference") or h.get("original") and h.get("date")) and ASKS_TABLE.search(query):
-            first = outline(p, query, 1)
-            if first and re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]):
+            if await rowed(h):
                 return 1
         return 2 if h.get("original") and not h.get("cited") else len(out)
     if out:
-        del out[await asyncio.to_thread(certain):]
+        del out[await certain():]
 
-    def reasons():
-        for n, (_, h, r) in enumerate(out):
-            p = h.get("page")
-            line = best_sentence(p, query + " " + (role or ""), dates) if p and left() > 1 and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
-            r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:80]
-    await asyncio.to_thread(reasons)
+    async def reason(h, r):
+        p = h.get("page")
+        line = (await look(h))[1] if p and (id(h) in looks or left() > 1) and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
+        r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:80]
+    await asyncio.gather(*(reason(h, r) for _, h, r in out))
     if role:
         for *_, r in out:
             ASKED_AS[canon(r["url"]), query] = role
