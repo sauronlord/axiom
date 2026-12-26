@@ -650,7 +650,7 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
         order, sure = [order[0], ruling, *order[1:]], (first, ruling)  # what the court decided belongs in it, whatever words it uses
     else:
         sure = (first,)
-    asked, told = set(words(query)) - set(known), set()
+    asked, told, quoted = set(words(query)) - set(known), set(), set()
     while order:
         # After the first, a stretch counts for the words of the question that nothing picked so far has mentioned.
         x = order.pop(0) if not picked or HOLDING.search(query) else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
@@ -658,8 +658,12 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
         _, s, a, b = x
         if len(picked) == many or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
             continue
+        lines = {u for u in units(s)[1][a:b + 1] if len(u) > 40}
+        if lines and len(lines & quoted) > .5 * len(lines) and not any(x is y for y in sure):
+            continue  # the same words again, from another example on the page
         p = cut(s, a, b)
         if p.tokens <= room or any(x is y for y in sure):
+            quoted |= lines
             picked.append(x)
             room -= p.tokens
     return join([cut(s, a, b) for _, s, a, b in picked])

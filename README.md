@@ -61,14 +61,14 @@ page ──────> /inspect ─> fetch.py   safe download, sign-in, time l
 slice_id ──> /open ────> one piece, word for word
 ```
 
-Agents often open only the first part listed. So when the facts stand in different places on a page, `/inspect` joins up to three word-for-word stretches, separated by `[...]`, into one part. When `/find` was asked for a role, the server remembers it for those pages, so `/inspect` with the same question shows the part that role needs. Only the last 2,000 page and question pairs are kept, in memory.
+Agents often open only the first part listed. So when the facts stand in different places on a page, `/inspect` joins several word-for-word stretches, separated by `[...]`, into one part. A bare table row such as "Born: 12 June 1806" comes with the page's own sentence that says who it is about. When `/find` was asked for a role, the server remembers it for those pages, so `/inspect` with the same question shows the part that role needs. Only the last 2,000 page and question pairs are kept, in memory.
 
 | File | Job |
 | --- | --- |
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 203 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 223 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
@@ -81,9 +81,12 @@ Real public pages, last run on 26 December 2026. Pages change, so your numbers m
 
 | What was checked | Result | Command |
 | --- | --- | --- |
-| **As a plain agent works:** short keyword searches, first three results, first piece of each only, on 17 questions written after tuning | 15 of 17. The first version: 8 of 17 | `bench/agent.py held-out` |
-| The same on 21 newer questions, written before the latest fixes | 18 of 21 (facts: 16 of 17; one question asked by three roles: 2 of 4) | `bench/agent.py unseen` |
-| The same on the 38 questions used for tuning | 36 of 38. The first version: 22 of 38 | `bench/agent.py` |
+| **Our broad set, questions kept aside:** 46 questions of 14 kinds, checked at milestones only | 36 of 46. Before this round of work: 31 | `bench/broad.py held-out` |
+| Our broad set, questions we worked on | 64 of 67. Before this round of work: 48 | `bench/broad.py work` |
+| One question asked for three job roles, on 8 products chosen later | 6 of 8 after fixes, 3 of 8 on the first try | `bench/broad.py all role2` |
+| **As a plain agent works:** short keyword searches, first three results, first piece of each only, on 17 questions written after tuning | 15 of 17 when last run in full. The first version: 8 of 17 | `bench/agent.py held-out` |
+| The same on 21 newer questions, written before the latest fixes | 18 of 21 when last run in full (facts: 16 of 17; one question asked by three roles: 2 of 4) | `bench/agent.py unseen` |
+| The same on the 38 questions used for tuning | 36 of 38 when last run in full. The first version: 22 of 38 | `bench/agent.py` |
 | Hard formats (PDF tables, big tables, long specs): answer in the first piece | 10 of 11 | `bench/probe.py` |
 | The same, on pages picked after tuning | 7 of 8 | `bench/probe.py holdout` |
 | Near-identical names: the line is about the right thing | 56 of 57 after fixes. The last 19 scored 15 on the first try | `bench/names.py`, then `second`, then `third` |
@@ -117,6 +120,9 @@ Except for the "after tuning" and first-try rows, the engine was improved on the
 
 ## Known limits
 
+- In our kept-aside questions the weakest kinds are papers (1 of 3), one question asked for several roles on a small site (0 of 2), and single rows of large tables (4 of 6).
+- The kept-aside total was also used once to find which of several changes had made role answers worse, so it is not perfectly untouched.
+- When the computer is badly overloaded, a call can pass 20 seconds. In normal use the slowest was about 16.
 - It quotes. It does not reason, add things up, or join facts from several pages.
 - Vague questions about one page ("who built it") are the weakest.
 - The best match is not always first, so agents should look at the top three.
