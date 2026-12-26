@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import time
+from itertools import zip_longest
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -29,10 +30,11 @@ RESULTS, SITE_RESULTS = 6, 10  # from one site the pages are alike, so more of t
 async def tavily(client, query, days):
     """Uses TAVILY_API_KEY, else the signed-in `tvly` program, else Tavily's low no-key allowance."""
     key = os.environ.get("TAVILY_API_KEY")
+    query, site = one_site(query)
     if not key and (tvly := shutil.which("tvly")):
         for wait in (.6, 0):  # one retry: a brief refusal is common when several searches run at once
             try:
-                return await signed_in(tvly, query, days)
+                return await signed_in(tvly, query, days, site)
             except Exception as e:
                 log.warning("tvly search failed: %s", type(e).__name__)
                 if isinstance(e, asyncio.TimeoutError):
@@ -40,6 +42,8 @@ async def tavily(client, query, days):
                 await asyncio.sleep(wait)
     head = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
     body = {"query": query[:390], "max_results": 10}
+    if site:
+        body["include_domains"] = [site]
     if days:
         body["start_date"] = str(dt.date.today() - dt.timedelta(days=days))
     r = await client.post("https://api.tavily.com/search", json=body, headers=head, timeout=7)
@@ -51,11 +55,19 @@ def tavily_hits(data):
     return [{"url": x["url"], "title": x.get("title") or "", "snippet": x.get("content") or ""} for x in data.get("results", [])]
 
 
-async def signed_in(tvly, query, days):
+def one_site(query):
+    """Our own "site:x.org" at the end of a search, taken apart: (words, site)"""
+    m = re.search(r" site:([a-z0-9.\-]+\.[a-z]+)$", query)
+    return (query[:m.start()], m[1]) if m else (query, None)
+
+
+async def signed_in(tvly, query, days, site=None):
     # The question goes in through stdin ("-"), so it can never be read as an option.
     args = ["search", "--json", "--max-results", "10"]
     if days:
         args += ["--start-date", str(dt.date.today() - dt.timedelta(days=days))]
+    if site:
+        args += ["--include-domains", site]
     p = await asyncio.create_subprocess_exec(tvly, *args, "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
         out, _ = await asyncio.wait_for(p.communicate((" ".join(query.split())[:390] + "\n").encode()), 6)
@@ -202,14 +214,25 @@ def maker(url, query):
 
 async def announcements(client, query):
     """The maker's own page for each release asked about, best first."""
-    async def one(name, cycle, day):
-        got = await web_search(client, f"{name} {cycle} released {MONTH_NAMES[int(day[5:7]) - 1]} {int(day[8:])}, {day[:4]} official announcement", None)
+    name, site, wanted = await releases(client, query)
+    if not name:
+        return []
+    ours = lambda u: maker(u, name) or bool(site) and ("." + (urlsplit(u).hostname or "")).endswith("." + site)
+    foreign = lambda u: bool(re.search(r"/(?!en/|js/|go/)[a-z]{2}(?:[-_][a-z]{2,4})?(?:/|$)", urlsplit(u).path))
+    early = re.compile(r"\d(?:rc|a|b)\d|release candidate|\b(?:alpha|beta|preview)\b|-(?:rc|beta|alpha)", re.I)
+    only = f" site:{site}" if site else ""
+
+    async def one(cycle, day):
+        date = f"{MONTH_NAMES[int(day[5:7]) - 1]} {int(day[8:])}, {day[:4]}"
+        ask = f"{name} {cycle} released {date} official announcement"  # the whole web too, since a maker may announce on another site
+        lists = await asyncio.gather(*(web_search(client, ask + x, None) for x in dict.fromkeys(("", only))))
+        got = dedupe([h for group in zip_longest(*lists) for h in group if h])
         number = re.compile(rf"(?<!\d){re.escape(cycle).replace(chr(92) + '.', '[._-]?')}(?!\d)")
-        foreign = lambda u: bool(re.search(r"/(?!en/|js/|go/)[a-z]{2}(?:-[a-z]{2})?(?:/|$)", urlsplit(u).path))
-        early = re.compile(r"\d(?:rc|a|b)\d|release candidate|\b(?:alpha|beta|preview)\b|-(?:rc|beta|alpha)", re.I)
-        own = [h for h in got if maker(h["url"], name) and not foreign(h["url"]) and not early.search(h["url"] + " " + h["title"])]
-        return [h | {"release": (cycle, day)} for h in own if number.search(urlsplit(h["url"]).path + " " + h["title"])][:4]
-    lists = await asyncio.gather(*(one(*r) for r in await releases(client, query)), return_exceptions=True)
+        return [h | {"release": (cycle, day)} for h in got if ours(h["url"]) and not foreign(h["url"]) and not early.search(h["url"] + " " + h["title"])
+                and number.search(urlsplit(h["url"]).path + " " + h["title"])][:5]
+    if not wanted:  # the calendar is too coarse, so the maker's list of all releases has to do
+        return [h | {"history": True} for h in await web_search(client, f"{name} release history all versions with dates{only}", None) if ours(h["url"]) and not foreign(h["url"])][:4]
+    lists = await asyncio.gather(*(one(*r) for r in wanted), return_exceptions=True)
     return [h for l in lists if isinstance(l, list) for h in l]
 
 
@@ -342,6 +365,10 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 told.add(h["release"])
                 score += 3
                 why.append(f"The maker's own page for {h['release'][0]}.")
+            if h.get("history") and p and "history" not in told and len(DATE.findall(p.text[:200_000])) > 8:
+                told.add("history")
+                score += 3
+                why.append("The maker's own list of releases.")
             if h.get("original") and (p or h.get("date")):  # a filing is known to exist even when it is slow to read
                 score += 2 if h.get("date") else 1
                 why.append("The original document.")

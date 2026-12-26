@@ -6,7 +6,7 @@ Both are free and need no key.
 import datetime as dt
 import re
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -176,7 +176,7 @@ def encyclopedia(query):
     return [{"url": "https://en.wikipedia.org/wiki/" + quote(t.replace(" ", "_"), safe="()_,'"), "title": t, "snippet": "", "reference": k} for t, k in order]
 
 
-NEWEST = re.compile(r"\b(?:newest|latest|most recent|current|first (?:released|ship\w*|stable)|(?:initial|final|stable|general) releases?|release dates?|released|came out|LTS)\b", re.I)
+NEWEST = re.compile(r"\b(?:newest|latest|most recent|current|first (?:released|ship\w*|stable)|(?:initial|final|stable|general) releases?|release dates?|released|c[ao]me out|LTS)\b", re.I)
 COUNTS = {"two": 2, "three": 3, "2": 2, "3": 3}
 MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 products = {}
@@ -215,30 +215,44 @@ def which_product(query, slugs):
 
 def pick_releases(rows, query, day=None):
     """The release lines asked about, newest first: the ones named, or the newest that were out on the day."""
-    rows = [(str(r["cycle"]), r["releaseDate"], bool(r.get("lts"))) for r in rows if isinstance(r.get("releaseDate"), str)]
-    named = [r for r in rows if re.search(rf"(?<![\d.]){re.escape(r[0])}(?![\d]|\.\d)", re.sub(r"\b(?:19|20)\d\d\b|\b(?:" + MONTHS + r") \d{1,2}\b", " ", query)) and ("." in r[0] or re.search(rf"[A-Za-z+#] {r[0]}\b", query))]
+    day = day or dt.date.today().isoformat()
+    rows = [(str(r["name"]), r["releaseDate"], (r.get("ltsFrom") or "") <= day if r.get("isLts") else False) for r in rows if isinstance(r.get("releaseDate"), str)]
+    plain = re.sub(r"\b(?:19|20)\d\d\b|\b(?:" + MONTHS + r") \d{1,2}\b|\b\d{1,2} (?:" + MONTHS + r")\b|\b\d+(?:\.\d+)*\.x\b", " ", query)
+    named = [r for r in rows if re.search(rf"(?<![\d.]){re.escape(r[0])}(?!\d|\.\d)", plain) and ("." in r[0] or re.search(rf"[A-Za-z+#] {re.escape(r[0])}\b", plain))]
     if named:
         return named[:2]
-    out = [r for r in rows if r[1] <= (day or dt.date.today().isoformat())]
+    out = [r for r in rows if r[1] <= day]
     if re.search(r"\bLTS\b|long[- ]term", query):
         out = [r for r in out if r[2]]
-    if m := re.search(r"\b(\d+)\.x\b", query):
-        out = [r for r in out if r[0].split(".")[0] == m[1]]
+    if m := re.search(r"\b(\d+)\.x\b", query):  # a calendar that only lists "3" cannot tell 3.1 from 3.2
+        out = [r for r in out if r[0].startswith(m[1] + ".")]
     m = re.search(r"\b(two|three|2|3) (?:\w+ ){0,2}(?:newest|latest|most recent)|\b(?:newest|latest|most recent) (two|three|2|3)\b", query, re.I)
     return sorted(out, key=lambda r: r[1], reverse=True)[:COUNTS[(m[1] or m[2]).lower()] if m else 1]
 
 
+def makers_site(product):
+    """The site of the people who make it, as the calendar links to it."""
+    links = [product.get("links", {}).get("releasePolicy") or ""] + [(r.get("latest") or {}).get("link") or "" for r in product["releases"][:5]]
+    hosts = [(urlsplit(u).hostname or "").removeprefix("www.") for u in links]
+    return next((".".join(h.split(".")[-2:]) for h in hosts if h and not h.endswith(("github.com", "endoflife.date", "wikipedia.org", "gitlab.com"))), None)
+
+
 async def releases(client, query):
-    """Which releases a question is about, from the public calendar at endoflife.date. The maker's own page is still what gets cited."""
-    if not NEWEST.search(query) or not re.search(r"\b(?:versions?|releases?d?|series|LTS|ship\w*)\b", query):
-        return []
-    if not products:
-        r = await client.get("https://endoflife.date/api/all.json", timeout=5)
+    """Which releases a question is about, and the maker's site, from the public calendar at endoflife.date.
+
+    The calendar only says where to look: the maker's own page is what gets opened and cited."""
+    none = None, None, []
+    if not NEWEST.search(query) or not re.search(r"\b(?:versions?|releases?d?|series|LTS|ship\w*|c[ao]me out)\b", query):
+        return none
+
+    async def get(path):
+        r = await client.get(f"https://endoflife.date/api/{path}", timeout=5)
         r.raise_for_status()
-        products.update(dict.fromkeys(r.json()))
+        return r.json()
+    if not products:
+        products.update(dict.fromkeys(await get("all.json")))
     found = which_product(query, products)
     if not found:
-        return []
-    r = await client.get(f"https://endoflife.date/api/{found[0]}.json", timeout=5)
-    r.raise_for_status()
-    return [(found[1], cycle, day) for cycle, day, _ in pick_releases(r.json(), query, as_of(query))]
+        return none
+    product = (await get(f"v1/products/{found[0]}"))["result"]
+    return found[1], makers_site(product), [(cycle, day) for cycle, day, _ in pick_releases(product["releases"], query, as_of(query))]

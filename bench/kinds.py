@@ -41,6 +41,8 @@ KINDS = {
         ("As of January 31, 2025, when were the two newest PHP 8.x feature versions first released? Cite the official php.net announcements.", [r"21 Nov(?:ember)? 2024|2024-11-21|November 21, 2024", r"23 Nov(?:ember)? 2023|2023-11-23|November 23, 2023"], r"php\.net"),
         ("As of January 31, 2025, when were the final releases of the two newest Python 3 feature versions? Cite python.org.", [r"2024-10-07|Oct(?:ober|\.)? 0?7, 2024|7 October 2024", r"2023-10-02|Oct(?:ober|\.)? 0?2, 2023|2 October 2023"], r"python\.org"),
         ("As of March 1, 2025, on what dates did the two newest Rust stable releases ship? Cite the official Rust blog.", [r"2025-02-20|Feb(?:ruary|\.)? 20, 2025", r"2025-01-09|Jan(?:uary|\.)? 0?9, 2025"], r"rust-lang\.org"),
+        ("As of June 1, 2025, when were the two newest Node.js LTS release lines first released? Cite nodejs.org.", [r"2024-04-24|April 24, 2024|24 April 2024", r"2023-04-18|April 18, 2023|18 April 2023|2023-04-17"], r"nodejs\.org"),
+        ("As of June 1, 2024, on what dates were the two newest Angular major versions first released? Cite the official Angular site or blog.", [r"May 22, 2024|2024-05-22|22 May 2024", r"November 8, 2023|2023-11-08|Nov(?:ember)? 0?8, 2023|8 November 2023"], r"angular\.(?:dev|io)"),
     ],
     "two": [
         ("Who designed the Sydney Opera House? Give the architect's birth year, the year the Sydney Harbour Bridge opened, and the difference between those years.", [r"Utzon", r"1918", r"1932"], WIKI),

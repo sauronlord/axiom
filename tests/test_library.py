@@ -81,7 +81,7 @@ def test_the_call_record_never_holds_sign_in_details(tmp_path, monkeypatch):
     assert "/inspect" in log.read_text() and "hush" not in log.read_text()
 
 
-CALENDAR = [{"cycle": "3.2", "releaseDate": "2026-01-10", "lts": False}, {"cycle": "3.1", "releaseDate": "2025-02-10", "lts": True}, {"cycle": "3.0", "releaseDate": "2024-03-10", "lts": False}, {"cycle": "2.9", "releaseDate": "2023-03-10", "lts": True}]
+CALENDAR = [{"name": "3.2", "releaseDate": "2026-01-10", "isLts": False, "ltsFrom": None}, {"name": "3.1", "releaseDate": "2025-02-10", "isLts": True, "ltsFrom": None}, {"name": "3.0", "releaseDate": "2024-03-10", "isLts": False, "ltsFrom": None}, {"name": "2.9", "releaseDate": "2023-03-10", "isLts": True, "ltsFrom": None}]
 
 
 @pytest.mark.parametrize("q,want", [
@@ -114,3 +114,16 @@ def test_a_release_page_leads_with_its_date():
 def test_a_broken_link_does_not_lose_the_page():
     p = parse_html('<title>T</title><p>The bridge is 354 m long.</p><a href="http://[broken">x</a><a href="/ok">ok</a>', "https://x.org/r")
     assert "354 m" in p.text and [u for u, _ in p.links] == ["https://x.org/ok"]
+
+
+def test_a_release_becomes_long_term_later():
+    from engine.library import pick_releases
+    rows = [{"name": "24", "releaseDate": "2025-05-06", "isLts": True, "ltsFrom": "2025-10-28"}, {"name": "22", "releaseDate": "2024-04-24", "isLts": True, "ltsFrom": "2024-10-29"}]
+    assert [r[0] for r in pick_releases(rows, "newest Zed LTS version", "2025-06-01")] == ["22"]
+
+
+def test_the_makers_site_and_a_search_within_it():
+    from engine.library import makers_site
+    from engine.search import one_site
+    p = {"links": {"releasePolicy": "https://github.com/zed/zed"}, "releases": [{"latest": {"link": "https://www.zed.dev/releases/3"}}]}
+    assert makers_site(p) == "zed.dev" and one_site("Zed 3 released site:zed.dev") == ("Zed 3 released", "zed.dev") and one_site("what is site:x") == ("what is site:x", None)
