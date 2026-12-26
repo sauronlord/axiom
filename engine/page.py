@@ -487,7 +487,7 @@ def sentences(line):
 # ---------- PDFs ----------
 HEADING = re.compile(r"(?:(?:\d+|[A-Z])(?:\.\d+)*\.?\s+[A-Z][^.!?|]{2,70}|(?:Section|Article|Chapter|Part|Appendix)\s+[\dA-Z][^!?|]{0,70}|Abstract|References|Introduction|Conclusions?)$")
 CAPTION = re.compile(r"\s*(?:Table|TABLE|Exhibit|Schedule)\s+[\dA-Z][\w.\-]*\s*[.:]")
-NUMBER = re.compile(r"\d|^[-–—]$")
+YEAR = re.compile(r"(?:1[5-9]|20)\d\d$")
 
 
 def powers(s):
@@ -532,6 +532,38 @@ def cells(line):
     return [(m.start(), m.end(), m.group().strip()) for m in re.finditer(r"\S+(?: {1,2}\S+)*", line)]
 
 
+VALUE = re.compile(r"[<>~≈±$€£]*\s*[-+−]?\d[\d,.]*\s*(?:%|[a-zA-Z†‡*]{0,3})$|[-–—]$|[-+−]?\d[\d,.]*\s*[·×±(]")
+
+
+def headings(rows, n, mid):
+    """Names for n columns from the heading lines above the data, or blanks when unsure."""
+    blank = [""] * n
+    if not rows:
+        return blank
+    *above, last = [[c for c in r] for r in rows if len(r) > 1][-2:] or [[]]
+    names = [c[2] for c in last]
+    if len(last) == n:
+        out = names
+    elif len(last) == n - 1 and (last[0][0] + last[0][1]) / 2 > mid[1] - 12:
+        out = ["", *names]
+    elif len(last) > n:
+        return blank
+    else:
+        out, prev = list(blank), -1
+        for j, (a, b, v) in enumerate(last):
+            c = 0 if j == 0 and a < mid[1] - 8 else min(range(prev + 1, n - (len(last) - j) + 1), key=lambda c: abs(mid[c] - (a + b) / 2))
+            out[c], prev = v, c
+    if above and above[0]:
+        top = above[0]
+        if not out[0] and (top[0][0] + top[0][1]) / 2 < mid[1] - 8:
+            out[0], top = top[0][2], top[1:]
+        k, rest = len(top), out[1:]
+        # "Dev, Test" over "EM, F1, EM, F1": each upper name covers one full repeat of the lower ones.
+        if k > 1 and len(rest) % k == 0 and rest == rest[:len(rest) // k] * k:
+            out = [out[0]] + [f"{top[i // (len(rest) // k)][2]} {x}" for i, x in enumerate(rest)]
+    return out
+
+
 def pdf_tables(layout):
     lines = [x.rstrip() for x in layout.split("\n") if x.strip()]
     g = gutter(lines)
@@ -544,33 +576,38 @@ def pdf_tables(layout):
             if len(r) >= 2 and all(len(c[2]) < 60 for c in r) and not CAPTION.match(region[i]):
                 run.append(i)
                 continue
-            if run and len(r) == 1 and len(r[0][2]) < 40 and i + 1 < len(rows) and len(rows[i + 1]) >= 2 and not CAPTION.match(region[i]):
+            if run and len(r) == 1 and (len(r[0][2]) < 40 or len(r[0][2]) < 60 and r[0][0] >= 6) and i + 1 < len(rows) and len(rows[i + 1]) >= 2 and not CAPTION.match(region[i]):
                 run.append(i)  # a group label in the middle of a table
                 continue
             captioned = run and any(0 <= k < len(region) and CAPTION.match(region[k]) for k in (run[0] - 1, i))
-            if len(run) >= (2 if captioned else 3) and sum(any(NUMBER.search(c[2]) for c in rows[k][1:]) for k in run) >= (.5 if captioned else .6) * len(run):
-                n = max(len(rows[k]) for k in run)
-                full = [rows[k] for k in run if len(rows[k]) == n]
+            values = lambda k: sum(bool(VALUE.match(c[2])) for c in rows[k][1:])
+            years = lambda k: len(rows[k]) > 1 and all(YEAR.match(c[2]) for c in rows[k][1:])
+            first = next((k for k in run if values(k) and not (k == run[0] and years(k))), None)
+            data = [k for k in run if first is not None and k >= first]
+            if len(run) >= (2 if captioned else 3) and data and sum(bool(values(k)) for k in data) >= .6 * len(data):
+                n = max(len(rows[k]) for k in data)
+                full = [rows[k] for k in data if len(rows[k]) == n]
                 mid = [sum((r[c][0] + r[c][1]) / 2 for r in full) / len(full) for c in range(n)]
-                grid = []
-                for k in run:
+                grid = [headings([rows[k] for k in run if k < first], n, mid)]
+                for k in data:
                     row, last = [""] * n, -1
                     for j, (a, b, v) in enumerate(rows[k]):
                         lo, hi = last + 1, n - (len(rows[k]) - j) + 1
-                        c = 0 if j == 0 and a < mid[min(1, n - 1)] - 8 and hi > 0 and lo == 0 else min(range(lo, hi), key=lambda c: abs(mid[c] - (a + b) / 2))
-                        row[c], last = v.replace("|", "\\|"), c
+                        c = 0 if j == 0 and a < mid[1] - 8 else min(range(lo, hi), key=lambda c: abs(mid[c] - (a + b) / 2))
+                        row[c], last = v, c
                     grid.append(row)
                 # A wide gap inside a label is not a column: fold mostly blank, unnamed columns to the left.
                 for c in range(n - 1, 0, -1):
-                    if not grid[0][c] and sum(bool(g[c]) for g in grid) <= .4 * len(grid):
+                    if any(grid[0]) and not grid[0][c] and sum(bool(g[c]) for g in grid) <= .4 * len(grid):
                         for g in grid:
                             g[c - 1] = squash(f"{g[c - 1]} {g[c]}")
                             del g[c]
                         n -= 1
                 near = [region[k] for k in (run[0] - 1, i, run[0] - 2, i + 1) if 0 <= k < len(region) and CAPTION.match(region[k])]
-                md = "\n".join("| " + " | ".join(r) + " |" for r in grid)
-                head, _, rest = md.partition("\n")
-                yield squash(near[0]) if near else "", f"{head}\n|{' --- |' * n}\n{rest}"
+                md = ["| " + " | ".join(x.replace("|", "\\|") for x in g) + " |" for g in grid]
+                if not any(grid[0]):
+                    md[0] = "|" + "  |" * n
+                yield squash(near[0]) if near else "", "\n".join([md[0], "|" + " --- |" * n, *md[1:]])
             run = []
 
 

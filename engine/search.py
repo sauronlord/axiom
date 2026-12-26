@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import shutil
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -21,15 +22,41 @@ CANDIDATES = 14
 
 # ---------- general web search. Each provider returns [{url, title, snippet}] ----------
 async def tavily(client, query, days):
-    """Works without a key at a low rate; TAVILY_API_KEY raises the limit."""
+    """Uses TAVILY_API_KEY, else the signed-in `tvly` program, else Tavily's low no-key allowance."""
     key = os.environ.get("TAVILY_API_KEY")
+    if not key and (tvly := shutil.which("tvly")):
+        try:
+            return await signed_in(tvly, query, days)
+        except Exception as e:
+            log.warning("tvly search failed: %s", type(e).__name__)
     head = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
     body = {"query": query[:390], "max_results": 10}
     if days:
         body["start_date"] = str(dt.date.today() - dt.timedelta(days=days))
     r = await client.post("https://api.tavily.com/search", json=body, headers=head, timeout=7)
     r.raise_for_status()
-    return [{"url": x["url"], "title": x.get("title") or "", "snippet": x.get("content") or ""} for x in r.json().get("results", [])]
+    return tavily_hits(r.json())
+
+
+def tavily_hits(data):
+    return [{"url": x["url"], "title": x.get("title") or "", "snippet": x.get("content") or ""} for x in data.get("results", [])]
+
+
+async def signed_in(tvly, query, days):
+    # The question goes in through stdin ("-"), so it can never be read as an option.
+    args = ["search", "--json", "--max-results", "10"]
+    if days:
+        args += ["--start-date", str(dt.date.today() - dt.timedelta(days=days))]
+    p = await asyncio.create_subprocess_exec(tvly, *args, "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        out, _ = await asyncio.wait_for(p.communicate((" ".join(query.split())[:390] + "\n").encode()), 6)
+    finally:
+        if p.returncode is None:
+            p.kill()
+            await p.wait()
+    if p.returncode:
+        raise RuntimeError("tvly failed")
+    return tavily_hits(json.loads(out))
 
 
 async def wikipedia(client, query, days):

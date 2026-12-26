@@ -170,3 +170,39 @@ def test_long_section_names_are_shortened_at_a_word():
     t = "Page 6 > Table 4. Error rates (%) of single-model results on the ImageNet validation set"
     assert short_name(t) == "Table 4. Error rates (%) of single-model results on the..."
     assert short_name("Limits > Uploads") == "Limits > Uploads"
+
+
+def table(lay):
+    return next(s for s in pdf_page([("x", lay)], "https://x.org/a.pdf", "P").slices if s.kind == "table").content
+
+
+def test_two_line_pdf_headings_are_joined():
+    t = table("""
+                 System                         Dev             Test
+                                        EM     F1     EM     F1
+         Top Leaderboard Systems (Dec 10th, 2018)
+   Human                                          -         -      82.3   91.2
+   #1 Ensemble - nlnet                      -         -      86.0   91.7
+   R.M. Reader (Ensemble)           81.2   87.9   82.3   88.5
+   Large (Ens.+TriviaQA)            86.2   92.2   87.4   93.2
+""")
+    assert t.startswith("| System | Dev EM | Dev F1 | Test EM | Test F1 |")
+    assert "| Large (Ens.+TriviaQA) | 86.2 | 92.2 | 87.4 | 93.2 |" in t
+
+
+def test_unknown_pdf_headings_stay_blank_instead_of_borrowing_a_row():
+    t = table("""
+     Alpha          1.2      3.4
+     Beta           5.6      7.8
+     Gamma          9.1      2.3
+""")
+    assert t.split("\n")[0] == "|  |  |  |" and "| Alpha | 1.2 | 3.4 |" in t
+
+
+def test_years_can_be_headings():
+    t = table("""
+     Region         2019     2020
+     North          5.6      7.8
+     South          9.1      2.3
+""")
+    assert t.startswith("| Region | 2019 | 2020 |")

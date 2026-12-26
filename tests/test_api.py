@@ -243,3 +243,23 @@ def test_demo_page_compares_whole_page_with_our_slice(api, site):
         d = c.post("/demo/compare", json={"url": site + "/long", "query": "upload limit per minute"}).json()
     assert "137 per minute" in d["slice"]["content"] and d["full_tokens"] > 5 * d["slice_tokens"]
     assert "Background detail 59" in d["full"]
+
+
+def test_demo_says_when_the_page_has_no_answer(api, site):
+    from fastapi.testclient import TestClient
+    from server import app
+    with TestClient(app) as c:
+        ask = lambda q: c.post("/demo/compare", json={"url": site + "/long", "query": q}).json()
+        assert ask("zebra quagga")["found"] is False and ask("upload limit")["found"] is True
+
+
+def test_signed_in_tavily_is_used_without_a_key(monkeypatch, tmp_path):
+    import asyncio
+    import engine.search as s
+    fake = tmp_path / "tvly"
+    fake.write_text('#!/bin/sh\nread q\necho "{\\"results\\":[{\\"url\\":\\"https://a.org/\\",\\"title\\":\\"$q\\",\\"content\\":\\"$*\\"}]}"\n')
+    fake.chmod(0o755)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin:/usr/bin")
+    r = asyncio.run(s.tavily(None, "--evil flag", 30))
+    assert r[0]["title"] == "--evil flag" and "evil" not in r[0]["snippet"]

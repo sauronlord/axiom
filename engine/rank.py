@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from urllib.parse import urlsplit
 
-from .page import CAPTION, Slice, sentences, squash
+from .page import CAPTION, YEAR, Slice, sentences, squash
 
 STOP = set("a an the of to in on for and or is are was were be been do does did how what which who when where why can could should "
            "would will i we you my our your it its this that these those with from by at as if there here has have had about into than then s t".split())
@@ -76,7 +76,6 @@ ASKS_NUMBER = re.compile(r"\b(?:how (?:many|much|long|far|old|big|fast|often)|wh
 # Words that describe the question, not the subject.
 ASKING = set(words("definition define meaning mean explain describe tell find list exact exactly sentence answer say state statement according please give show whether"))
 NUM = re.compile(r"\d[\d,.]*")
-YEAR = re.compile(r"(?:1[5-9]|20)\d\d$")
 
 
 def units(s):

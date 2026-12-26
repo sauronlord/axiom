@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from engine.fetch import EngineError, Fetcher
 from engine.page import tokens
-from engine.rank import get_slice, outline as make_outline
+from engine.rank import get_slice, outline as make_outline, score_units
 from engine.search import find
 
 CONTRACT = "agent-search/1"
@@ -175,7 +175,7 @@ async def compare(r: Compare, req: Request):
     if not outline:
         raise EngineError("not_found", "There is nothing readable on that page.")
     s = get_slice(page, outline[0]["slice_id"])
-    return {"title": page.title, "date": page.date, "warnings": page.warnings, "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
+    return {"title": page.title, "url": page.url, "found": bool(score_units(page, r.query)), "date": page.date, "warnings": page.warnings, "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
             "slice": {"title": outline[0]["title"], "kind": s.kind, "content": s.content}, "slice_tokens": s.tokens,
             "outline_tokens": tokens(json.dumps(outline))}
 
