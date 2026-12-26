@@ -543,6 +543,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 score += 3 - h["prize"]
             elif h.get("own") and p:
                 score += (.8 if role else .4) + .5 * bool(key_lines(p, query))
+            if p and not role and not newest and asked_kinds(query):
+                score += (.6 if h.get("own") or h.get("reference") else .15) if key_lines(p, query) else -.4 if h.get("own") else 0  # the place's own page only helps when it says when it opened
             if h.get("reference") and p:
                 score += (.8 if asked_kinds(query) else .3) * h["reference"] * (.3 if newest else 1)
                 t = max(t, .7)
@@ -555,7 +557,9 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             if re.search(r"/(?:blogs?|news|whats-new|press|events?|posts?|answers|questions|community|resources/insights)(?:/|$)", path, re.I) or re.match(r"(?:\w*blogs?|\w*community|forums?|discuss)\.", urlsplit(h["url"]).hostname or ""):
                 score -= .6
             elif set(words(last)) & set(words(role_topic(role) or "")):
-                score += .5
+                # "Amazon S3 quotas" is about all of it, "Amazon S3 Tables quotas" only about a part.
+                part = set(words(last)) - set(role_words(role)) - set(words(query)) - {"index", "overview", "guide", "general", "service", "page"}
+                score += .5 - .25 * min(2, len(part))
         if role and p and not search_url and (thing := set(words(max(phrases(query), key=len, default=""))[1:])) and not thing & set(words(re.sub(r"[-_/.]", " ", urlsplit(h["url"]).path) + " " + h["name"])):
             score -= .5  # "Azure security benchmark" is not about Azure Functions
         if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist

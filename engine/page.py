@@ -445,6 +445,8 @@ def find_replacement(soup, page):
         t = squash(e.get_text(" "))
         if not 10 < len(t) < 400 or not (m := OUTDATED.search(t)):
             continue
+        if (box := e.find_parent("table")) and re.search(r"\b(?:Preceded|Succeeded) by\b", box.get_text(" ")):
+            continue  # a line of holders of a record or an office, which is about them and not about the page
         a = next((a for a in e.find_all("a", href=True) if not a["href"].startswith("#")), None)
         cls = " ".join(e.get("class") or [])
         if not (m.start() == 0 or re.search(r"\bthis\b[^.;:]{0,40}$|\bthis (?:page|document|version|article|guide|policy|notice|release)\b[^.;:]*$|you are", t[:m.start()] + (m.group() if re.match(r"\W*(?:this|the|you are)\b", m.group(), re.I) else ""), re.I)
@@ -546,9 +548,33 @@ def md_table(lines):
     return "\n".join("| " + " | ".join(x) + " |" for x in [rows[0], ["---"] * n, *rows[2:]])
 
 
+INLINE = r"a|abbr|b|br|code|div|em|i|img|kbd|p|small|span|strong|sub|sup|u"
+
+
+def tidy_markdown(text, page):
+    """Markdown may hold HTML tables, tags and link addresses. Tables become rows, and of the rest only the words are kept."""
+    def table(m):
+        t = BeautifulSoup(m[0], "lxml").find("table")
+        md = table_md(t) if t and not t.find("table") else ""
+        return "\n\n" + (md if md.count("\n") > 1 else t.get_text(" ") if t else "") + "\n\n"
+
+    def link(m):
+        if m[2].startswith(("http://", "https://")):
+            page.links.append((m[2].split()[0].split("#")[0], squash(m[1])[:200]))
+        return m[1]
+    parts = re.split(r"(^```.*?^```[^\n]*$|`[^`\n]+`)", text, flags=re.S | re.M)
+    for n in range(0, len(parts), 2):  # what stands between the pieces of code
+        x = re.sub(r"<table\b.*?</table>", table, parts[n], flags=re.S | re.I)
+        x = re.sub(r"(?<!!)\[([^\[\]\n]+)\]\(([^\s()]+(?: \"[^\"\n]*\")?)\)", link, x)
+        parts[n] = re.sub(rf"</?(?:{INLINE})(?:\s[^<>]*)?/?>", "", x, flags=re.I)
+    return "".join(parts)
+
+
 def parse_text(text, url, title=""):
     first = re.search(r"\A(?:---\n.*?\n---\n)?\s*# +(\S[^\n]{2,150})", text, re.S)  # a Markdown page says its title in its first heading
     page = Page(url, title=title or (squash(re.sub(r"<[^>]*>", "", first[1])) if first else "") or url.rsplit("/", 1)[-1], raw=text)
+    if first:
+        text = tidy_markdown(text, page)
     b = Builder(page)
     lines, fence = text.split("\n"), False
     skip = 0

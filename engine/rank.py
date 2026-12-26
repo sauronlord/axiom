@@ -14,7 +14,7 @@ STOP = set("a an the of to in on for and or is are was were be been do does did 
 ROLES = [
     (r"financ|account|procure|buyer|purchas|budget|cfo|sales", "pricing free tier price cost included month requests plan fee charge billing billed invoice minimum contract discount usd"),
     (r"engineer|develop|program|devops|sre|architect|technical", "limits quotas maximum memory timeout size configuration cpu request reference api documentation runtime latency code error version"),
-    (r"secur|privacy|complian|risk|audit|ciso", "security encryption data protection at rest key isolation compliance sandbox vulnerability patch breach incident certification threat access"),
+    (r"secur|privacy|complian|risk|audit|ciso", "security compliance encryption data protection isolation at rest key certification sandbox vulnerability patch breach incident certification threat access"),
     (r"legal|law|counsel|paralegal", "law statute regulation court case liability section act ruling clause terms"),
     (r"official|government|council|regulat|public|inspector", "permit licence regulation requirement guidance public health community code council programme"),
     (r"market|communicat|brand", "audience campaign customer story positioning brand competitor"),
@@ -84,6 +84,11 @@ def role_view(query, role):
     """The question as a role means it, for choosing the part of a page to show."""
     extra = next((x for pat, x in ROLES if role and re.search(r"\b(?:" + pat + ")", role, re.I)), "")
     return f"{subject_of(query) if extra else query} {' '.join(extra.split()[:9])}".strip()
+
+
+def for_role(query):
+    """True for a question as role_view words it: it asks for whatever a role needs, not for one fact."""
+    return any(query.endswith(" ".join(extra.split()[:9])) for _, extra in ROLES)
 
 
 def bm25(query, docs):
@@ -616,12 +621,12 @@ def said(stretch):
     return set(words(SUFFIX.sub("", s.title.split(" > ")[-1]) + " " + " ".join(units(s)[1][a:b + 1])))
 
 
-def excerpt(scored, query, room=EXCERPT, known=()):
+def excerpt(scored, query, room=EXCERPT, known=(), many=0):
     """The best stretches of a page as one part, so that a reader who opens a single part still gets every fact."""
     ranked = stretches(scored, query)
     if not ranked:
         return None
-    picked, many = [], 3 + (room > 450) + (room > 600)
+    picked, many = [], many or 3 + (room > 450) + (room > 600)
     _, s0, i0 = next(x for x in scored if x[1].kind == "section")
     first = next((x for x in ranked if x[1] is s0 and x[2] <= i0 <= x[3]), ranked[0])  # the best single sentence is always in it
     rest = [x for x in ranked if x is not first]
@@ -657,9 +662,38 @@ def join(parts):
     return Slice("+".join(p.slice_id for p in parts), parts[0].kind, parts[0].title, text)
 
 
+def tables(page, scored, room=700):
+    """The page's tables of limits or prices as one part. Nobody can say beforehand which of their rows a role needs, so as many as fit."""
+    parts, seen = [], set()
+    for sc, s, _ in scored:
+        if s.kind != "table" or s.slice_id in seen or sc < .15 * scored[0][0] or len(parts) == 4:
+            continue
+        seen.add(s.slice_id)
+        if s.tokens <= room:
+            p = s
+        else:
+            rows = []
+            for n in dict.fromkeys(n for _, t, n in scored if t is s):
+                if cut(s, 0, picks=sorted([*rows, n])).tokens <= .6 * room:  # leaves some for the next table
+                    rows.append(n)
+                if len(rows) == 12:
+                    break
+            if not rows:
+                continue
+            p = cut(s, 0, picks=sorted(rows))
+        parts.append(p)
+        room -= p.tokens
+    if parts and room >= 120 and any(s.kind == "section" for _, s, _ in scored) and (said := excerpt(scored, "", room)) and said.tokens <= room + 40:
+        parts += [get_slice(page, x) for x in said.slice_id.split("+")[:6 - len(parts)]]  # "these prices end in March" stands beside the table
+    return join(parts) if len(parts) > 1 else parts[0] if parts else scored[0][1]
+
+
 def passages(page, query, scored, direct=False, most=2):
+    wide = for_role(query)
+    if wide and scored and scored[0][1].kind == "table":
+        return [tables(page, scored)]
     if scored and scored[0][1].kind == "section" and not direct:
-        best = excerpt(scored, query, room_for(page), words(page.title))
+        best = excerpt(scored, query, room_for(page) + 250 * wide, words(page.title), 6 * wide)
         whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= .8 * s.tokens), None)
         if whole:
             return [whole]

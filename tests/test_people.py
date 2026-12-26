@@ -56,3 +56,9 @@ def test_rows_of_a_short_register_come_with_the_ones_that_change_them():
 def test_a_page_without_a_body_tag_is_read():
     p = parse_html("<!doctype html><title>Fees</title><header>Orl Town</header><main><h1>Fees</h1><p>The stall fee is 55 crowns.</p></main>", "https://orl.example/fees")
     assert any("55 crowns" in s.content for s in p.slices)
+
+
+def test_the_next_holder_of_a_record_does_not_replace_the_page():
+    row = "<table><tr><td>Longest span</td></tr><tr><td>Preceded by<br>Orr Bridge</td><td>Vane Bridge 1937-1964</td><td>Superseded by <a href='/kell'>Kell Bridge</a></td></tr></table>"
+    p = parse_html(f"<title>Vane Bridge</title><h1>Vane Bridge</h1><p>Vane Bridge opened in 1937.</p>{row}", "https://a.example/vane")
+    assert not p.superseded_by and not p.warnings
