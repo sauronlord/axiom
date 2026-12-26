@@ -466,3 +466,26 @@ def test_a_slow_site_cannot_hold_up_a_call(api, slow, monkeypatch):
     began = time.monotonic()
     api("/find", query="upload limit", source={"search_url": slow.site + "/hop?q={query}"})
     assert time.monotonic() - began < 8
+
+
+def test_a_search_provider_that_hangs_does_not_cost_the_answer(api, monkeypatch):
+    import asyncio
+    import time
+
+    import engine.search as s
+
+    async def hangs(client, query, days):
+        await asyncio.sleep(60)
+
+    async def works(client, query, days):
+        return [{"url": "http://127.0.0.1:1/none", "title": "Harbor ferry timetable", "snippet": "Ferry leaves at 9."}]
+
+    async def slow_archive(*_):
+        await asyncio.sleep(60)
+    monkeypatch.setattr(s, "PROVIDERS", [hangs, works])
+    monkeypatch.setattr(s, "PROVIDER_SECONDS", .5)
+    monkeypatch.setattr(s, "GATHER_SECONDS", 2)
+    monkeypatch.setattr(s, "filings", slow_archive)
+    began = time.monotonic()
+    r = api("/find", query="harbor ferry timetable", role=None, freshness=None)
+    assert [x["title"] for x in r["results"]] == ["Harbor ferry timetable"] and time.monotonic() - began < 8

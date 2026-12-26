@@ -89,6 +89,8 @@ async def wikipedia(client, query, days):
 
 
 PROVIDERS = [tavily, wikipedia]  # tried in order until one answers
+PROVIDER_SECONDS = 6.5  # for each, retries included
+GATHER_SECONDS = 10  # for all searches and archives together, so that there is always time left to read
 
 
 def quiet(*_):
@@ -98,7 +100,7 @@ def quiet(*_):
 async def web_search(client, query, days, tell=quiet):
     for p in PROVIDERS:
         try:
-            if hits := await p(client, query, days):
+            if hits := await asyncio.wait_for(p(client, query, days), PROVIDER_SECONDS):
                 tell("found", len(hits), p.__name__)
                 return hits
         except Exception as e:
@@ -280,9 +282,20 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
             tasks[t]["error"] = getattr(e, "code", "internal")
 
 
+async def gather(seconds, *jobs):
+    """The results of the jobs that finished in time, None for the others."""
+    tasks = [asyncio.ensure_future(j) for j in jobs]
+    try:
+        await asyncio.wait(tasks, timeout=seconds)
+        return [t.result() if t.done() and not t.cancelled() and not t.exception() else None for t in tasks]
+    finally:
+        for t in tasks:
+            t.cancel()
+
+
 async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
     began, newest = time.monotonic(), False
-    left = lambda: max(.5, 16.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
+    left = lambda: max(.5, 15.5 - (time.monotonic() - began))  # ranking still has to fit in after reading
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)
         if role:
@@ -294,7 +307,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         newest = bool(NEWEST.search(query))
         if topic := role_topic(role):
             asks.append(web_search(fetcher.client, f"{query} {topic}", max_age_days))
-        paper, report, news, *lists = await asyncio.gather(titled(fetcher.client, query), filings(fetcher.client, query), announcements(fetcher.client, query), *asks, return_exceptions=True)
+        paper, report, news, *lists = await gather(GATHER_SECONDS, titled(fetcher.client, query), filings(fetcher.client, query), announcements(fetcher.client, query), *asks)
         lists = [l for l in lists if isinstance(l, list)]
         hits = referenced(query) + (paper if isinstance(paper, list) else []) + (report if isinstance(report, list) else []) + (news if isinstance(news, list) else [])
         if not hits and not role:
