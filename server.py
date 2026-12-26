@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from engine.fetch import EngineError, Fetcher
 from engine.page import tokens
-from engine.rank import get_slice, outline as make_outline, score_units
+from engine.rank import best_line, get_slice, missing_names, outline as make_outline, score_units
 from engine.search import find
 
 CONTRACT = "agent-search/1"
@@ -127,12 +127,20 @@ async def do_find(r: Find, req: Request):
     return {"results": results}
 
 
+def not_there(page, query):
+    gone = missing_names(page, query)
+    if not gone:
+        return []
+    names = " or ".join(f'"{x[:60]}"' for x in gone[:3])
+    return [{"code": "other", "detail": f"The text read from this page never mentions {names}, so the parts listed may be about something else."}]
+
+
 @app.post("/inspect")
 async def do_inspect(r: Inspect, req: Request):
     page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
     # The exact sentence or row first, then whole sections, best match first.
     outline = await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
-    warnings = list(page.warnings)
+    warnings = page.warnings + not_there(page, r.query)
     while size([outline, warnings]) > 60_000:
         outline.pop()
     shown = sum("~" not in s["slice_id"] for s in outline)
@@ -175,8 +183,8 @@ async def compare(r: Compare, req: Request):
     if not outline:
         raise EngineError("not_found", "There is nothing readable on that page.")
     s = get_slice(page, outline[0]["slice_id"])
-    return {"title": page.title, "url": page.url, "found": bool(score_units(page, r.query)), "date": page.date, "warnings": page.warnings, "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
-            "slice": {"title": outline[0]["title"], "kind": s.kind, "content": s.content}, "slice_tokens": s.tokens,
+    return {"title": page.title, "url": page.url, "found": bool(score_units(page, r.query)), "date": page.date, "warnings": page.warnings + not_there(page, r.query), "missing": missing_names(page, r.query), "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
+            "slice": {"title": outline[0]["title"], "kind": s.kind, "content": s.content, "line": best_line(page, r.query, s)}, "slice_tokens": s.tokens,
             "outline_tokens": tokens(json.dumps(outline))}
 
 

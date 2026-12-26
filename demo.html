@@ -149,7 +149,7 @@ addEventListener("resize", () => shown && document.body.classList.contains("on")
 
 const cells = l => l.replace(/^\| ?| ?\|$/g, "").split(/ ?(?<!\\)\| ?/).map(c => c.replaceAll("\\|", "|").trim());
 function answer(d) {
-  const exact = d.slice.title.match(/^Exact match: ([^]*) \[([^]*)\]$/), box = $("ans"), start = (exact ? exact[1] : d.slice.content.split("\n")[0]).replace(/\.\.\.$/, "");
+  const exact = d.slice.title.match(/^Exact match: ([^]*) \[([^]*)\]$/), box = $("ans"), start = (d.slice.line || (exact ? exact[1] : d.slice.content.split("\n")[0])).replace(/\.\.\.$/, "");
   box.textContent = "";
   let part = start;
   if (d.slice.kind === "table") {
@@ -190,6 +190,7 @@ $("f").onsubmit = async e => {
     if (me !== turn) return;
     if (d.error) throw new Error(d.error.message);
     const text = d.full.replace(/\s+/g, " ").trim();
+    if (d.missing.length) { shown = { text, hit: null }; paint(1, true); return void say(`This page never mentions ${d.missing.join(" or ")}, so there is no answer to show.`); }
     if (!d.found) { shown = { text, hit: null }; paint(1, true); return void say("Nothing on this page matches that question. Try other words or another page."); }
     const part = answer(d); copied = `${[...$("ans").querySelectorAll("dl > div")].map(w => [w.children[0].textContent, w.children[1].textContent].filter(Boolean).join(": ")).join("\n") || $("ans").textContent}\n${d.url}`;
     $("sn").textContent = num(d.slice_tokens); $("sf").textContent = `tokens instead of ${num(d.full_tokens)}`; const all = d.slice_tokens + d.outline_tokens, less = Math.round(100 * (1 - all / d.full_tokens)); $("sp").textContent = less > 0 ? `${num(all)} with the page outline, about ${less}% fewer` : `${num(all)} with the page outline`;

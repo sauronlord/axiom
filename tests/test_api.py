@@ -263,3 +263,9 @@ def test_signed_in_tavily_is_used_without_a_key(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", f"{tmp_path}:/bin:/usr/bin")
     r = asyncio.run(s.tavily(None, "--evil flag", 30))
     assert r[0]["title"] == "--evil flag" and "evil" not in r[0]["snippet"]
+
+
+def test_inspect_says_when_the_named_thing_is_not_there(api, site):
+    ask = lambda q: api("/inspect", url=site + "/long", query=q)
+    assert not any("never mentions" in w["detail"] for w in ask("upload limit")["warnings"])
+    assert any("never mentions \"QX-900\"" in w["detail"] for w in ask("upload limit of the QX-900")["warnings"])

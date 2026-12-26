@@ -1,6 +1,7 @@
 """Scores text against a question, and pages against each other."""
 import math
 import re
+import unicodedata
 from collections import Counter
 from urllib.parse import urlsplit
 
@@ -33,10 +34,15 @@ def stem(w):
     return w[:-1] if len(w) > 4 and w[-1] in "ey" else w
 
 
+def plain(text):
+    """Without accents, so Gokcen finds Gökçen."""
+    return text if text.isascii() else "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
 def words(text):
-    text = text.lower()
+    text = plain(text).lower()
     whole = re.findall(r"[a-z0-9]+(?:_[a-z0-9]+)+", text)  # keep names like max_wait whole as well as in parts
-    return [stem(w) for w in re.findall(r"[a-z0-9]+(?:[.\-][0-9]+)*", text) if w not in STOP] + whole
+    return [stem(w) for w in re.findall(r"[a-z0-9]+(?:[.\-][0-9]+[a-z]*)*", text) if w not in STOP] + whole
 
 
 def role_words(role):
@@ -70,12 +76,24 @@ def bm25(query, docs):
 
 MINOR = {"Navigation", "Footer", "Sidebar"}
 SOURCES = re.compile(r"\b(?:references|citations|notes|footnotes|bibliography|external links|see also|further reading)\b(?: \(|$)", re.I)
-ASKS_NUMBER = re.compile(r"\b(?:how (?:many|much|long|far|old|big|fast|often)|when|date|limit|max\w*|min\w*|price|cost|fee|rate|number|size|population|default|percent\w*|score)\b", re.I)
+ASKS_NUMBER = re.compile(r"\b(?:how (?:many|much|long|far|old|big|fast|often)|when|date|limit|max\w*|min\w*|price|cost|fee|rate|number|size|population|default|percent\w*|score|length|height|width|depth|weight|mass|area|radius|diameter|distance|speed|duration|capacity)\b", re.I)
 
 
 # Words that describe the question, not the subject.
 ASKING = set(words("definition define meaning mean explain describe tell find list exact exactly sentence answer say state statement according please give show whether"))
 NUM = re.compile(r"\d[\d,.]*")
+COUNT = re.compile(r"\b(?:(?:only|just|exactly|at least|at most|up to) (?:one|a single)|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", re.I)
+PRONOUN = re.compile(r"(?:It|Its|They|Their|This|These)\b")
+
+
+def subjects(s):
+    """For each sentence of a section: the number of the sentence that names its subject."""
+    out = []
+    for line in s.content.split("\n"):
+        start = len(out)
+        for u in ([line] if line.startswith("|") else sentences(line)):
+            out.append(out[-1] if len(out) > start and PRONOUN.match(u) else len(out))
+    return out
 
 
 def units(s):
@@ -87,6 +105,159 @@ def units(s):
     if s.kind == "chart":
         return [], []
     return [], [t for line in s.content.split("\n") for t in ([line] if line.startswith("|") else sentences(line))]
+
+
+# ---------- names: "Nova" is not "Nova Max", and one product's section does not answer for another ----------
+NAME = re.compile(r"[^\W_]+(?:[.\-]\d[^\W_]*)*\+*")
+CODE = re.compile(r"(?=.*[^\W\d_])(?=.*\d)")  # letters and digits together, like X-4o
+SUFFIX = re.compile(r"\s*(?:\((?:table|chart|part \d+ of \d+)\)|\[\w{1,3}\])", re.I)
+
+
+def name(text):
+    """The words of a name, compared exactly apart from case and a plural s."""
+    raw = NAME.findall(SUFFIX.sub("", plain(text)))
+    # "Gasherbrum I" ends in a numeral, "how do I" does not
+    ws = (w.lower() for n, w in enumerate(raw) if w.lower() not in STOP or w == "I" and n and raw[n - 1][0].isupper())
+    return tuple(w[:-1] if len(w) > 3 and w[-1] == "s" and w[-2] != "s" else w for w in ws)
+
+
+def row_label(u):
+    """The cell that names a row, which may come after a rank such as "14."."""
+    row = [x for x in re.split(r"(?<!\\)\|", u.strip().strip("|"))]
+    return name(next((c for c in row[:3] if re.search(r"[^\W\d_]", c)), row[0]))
+
+
+COMMON = r"(?:current|latest|new|annual|monthly|yearly|daily|total|average|compare|list|find|get|show|official|cheapest|best|top|recommended|supported|is|are|does)\b"
+LINE_LABEL = re.compile(r"\s*(?:[-*+•]\s+)?\**([^:*|.]{2,40}?)\**\s*:\**\s")
+
+
+def named(labels, asked):
+    """Which of these sibling labels the question names. The longest name wins, so Nova Max is not also Nova."""
+    seen, have = Counter(w for x in labels for w in set(x)), Counter(asked)
+    hits = []
+    for x in labels:
+        own = [w for w in x if seen[w] <= len(labels) / 2] or x  # "plan" says nothing when every label has it
+        if own and all(w in have for w in own):
+            hits.append(x)
+    return {x for x in hits if not any(set(x) < set(y) and all(have[w] < 2 for w in x) for y in hits)}
+
+
+def is_proper(word, text, query):
+    """Whether a word is used as a name: it holds a digit, or the page writes it with a capital in mid-sentence."""
+    if CODE.match(word):
+        return True
+    uses = re.findall(r"(?<=[a-z,] )" + re.escape(word) + r"s?\b", text, re.I)
+    if uses:
+        return sum(u[0].isupper() for u in uses) >= .7 * len(uses)
+    return bool(re.search(r"\S\s+" + re.escape(word[0].upper() + word[1:]), query))
+
+
+class Names:
+    """What the question names on this page, and which parts are about something else with a similar place or name."""
+
+    def __init__(self, page, query):
+        self.asked = name(query)
+        text, query = plain("\n".join(s.content for s in page.slices)), plain(query)
+        paths = {s.slice_id: [name(x) for x in s.title.split(" > ")] for s in page.slices}
+        # Titles hold a heading and the one above it, so the tree is put back together from those pairs.
+        groups, above = {}, {}
+        for path in paths.values():
+            if path[-1]:
+                up = path[-2] if len(path) > 1 else None
+                groups.setdefault(up, {})[path[-1]] = 1
+                above.setdefault(path[-1], up)
+        hits = {}
+        for up, labels in groups.items():
+            hit = named(list(labels), self.asked) if len(labels) > 1 else set()
+            hit = {x for x in hit if any(is_proper(w, text, query) for w in x if w in self.asked)}
+            if hit:
+                hits[up] = hit
+
+        def elsewhere(path):
+            x, up = path[-1], path[-2] if len(path) > 1 else None
+            for _ in range(6):
+                if x and x not in hits.get(up, {x}):
+                    return True
+                if up is None or up not in above:
+                    return False
+                x, up = up, above[up]
+        self.away = {sid for sid, path in paths.items() if elsewhere(path)}
+        self.rows, self.lead, self.starts = {}, {}, {}
+        self.proper = lambda w: is_proper(w, text, query)
+        labels = {x for path in paths.values() for x in path if x}
+        for s in page.slices:
+            if s.kind == "table":
+                mine = [row_label(u) for u in units(s)[1]]
+                self.rows[s.slice_id] = (mine, named(list(dict.fromkeys(x for x in mine if x)), self.asked))
+                labels |= set(mine)
+        # Longer names on this page that hold a name from the question plus a word the question does not have.
+        # Both must be used as labels here, or "Nova battery" would count as a longer Nova.
+        known = [x for x in labels if x and set(x) <= set(self.asked)]
+        self.longer = [(x, y) for x in known for y in labels if len(y) > len(x) and not set(y) <= set(self.asked)
+                       and any(y[i:i + len(x)] == x for i in range(len(y)))]
+
+    def lead_in(self, s):
+        """Rows whose label starts with the name asked for and shares the most words with it, so I is not II."""
+        if s.slice_id not in self.starts:
+            mine, q = self.rows[s.slice_id][0], self.asked
+            pairs = {p for x in mine for p in zip(x, x[1:])}
+            ok = {w for n, w in enumerate(q) if self.proper(w) and not (n and (q[n - 1], w) in pairs)}
+            run = [next((n for n, w in enumerate(x) if w not in q), len(x)) if x and x[0] in ok else 0 for x in mine]
+            self.starts[s.slice_id] = [n and n == max(run) for n in run]
+        return self.starts[s.slice_id]
+
+    def about(self, s, i, unit):
+        """1 when the unit can be about what was named, less when it belongs to something else."""
+        k = .3 if s.slice_id in self.away else 1
+        if s.kind == "table":
+            mine, hit = self.rows[s.slice_id]
+            if hit:
+                k *= .4 if mine[i] and mine[i] not in hit else 1
+            elif self.lead_in(s)[i]:  # "Titan Saturn VI" for Titan, but not "Blue Nile" for Nile
+                k *= 2.5
+            return k
+        if s.slice_id not in self.lead:
+            self.lead[s.slice_id] = subjects(s), units(s)[1]
+        lead = self.lead[s.slice_id]
+        ws = name(lead[1][lead[0][i]])  # "It has 8 GB" is about whatever the sentence before it names
+        # 500+ is not 500, and X-4o is not X-4
+        if any(w not in ws and any(v not in self.asked and re.fullmatch(re.escape(w) + r"(?:[a-z]{1,2}|\++)", v) for v in ws) for w in self.asked if re.search(r"\d", w)):
+            return k * .4
+        m = LINE_LABEL.match(unit)
+        if m and (x := name(m[1])) and set(x) <= set(self.asked) and m[1][0].isupper():
+            k *= 2.5  # "Free: 100 projects" reads like a row of a table
+        if self.longer:
+            count = lambda x: sum(ws[j:j + len(x)] == x for j in range(len(ws)))
+            for x, y in self.longer:
+                if count(y) and count(x) <= count(y):
+                    k *= .4
+                    break
+        return k
+
+
+def missing_names(page, query):
+    """Names in the question that the page never uses, so the closest line is about something else."""
+    query = plain(query)
+    text = plain("\n".join([page.title, page.url, page.text, page.raw, *(s.title + "\n" + s.content for s in page.slices)]))
+    out = []
+    toks = list(re.finditer(NAME, query))
+    for n, m in enumerate(toks):
+        w = m.group()
+        if w.lower() in STOP or w.isdigit():
+            continue
+        after = toks[n + 1].group() if n + 1 < len(toks) and query[m.end():toks[n + 1].start()].isspace() else ""
+        if CODE.match(w):
+            parts = re.findall(r"[^\W\d_]+|\d+|\+", w)
+            if not re.search(r"(?<![^\W_])" + r"[\s.\-]*".join(map(re.escape, parts)) + r"s?(?![^\W_]|\+)", text, re.I):
+                out.append(w)
+        elif w[0].isupper() and re.fullmatch(r"\d{1,4}(?:\.\d+)?", after) and not YEAR.match(after):
+            # "Fone 17" on a page that only has a Fone 16
+            has = {x.lower() for x in re.findall(r"\b" + re.escape(w) + r"[\s\-]+v?(\d+(?:\.\d+)?)", text, re.I)}
+            if has and after not in has:
+                out.append(f"{w} {after}")
+        elif w[0].isupper() and not w.isupper() and (n or after[:1].isupper() and not after.isupper() and not ASKS_NUMBER.match(w) and not re.match(COMMON, w, re.I)) and w.rstrip("s").lower() not in text.lower():
+            out.append(w)
+    return out
 
 
 def weigh(s):
@@ -104,13 +275,14 @@ def score_units(page, query):
     for s in page.slices:
         head, body = units(s)
         title = words(s.title + " " + " ".join(head))
+        lead = subjects(s) if s.kind != "table" else None
         for i, u in enumerate(body):
             if u.startswith("|") and s.kind != "table":
                 continue  # the same row is offered from the table's own slice
             ws = words(u)
             if qs & set(ws):
-                rows.append((s, i, u, ws, title)); docs.append([(ws, 1), (title, .5)])
-    out = []
+                rows.append((s, i, u, ws, title)); docs.append([(ws, 1), (title if not lead or lead[i] == i else title + words(body[lead[i]]), .5)])
+    out, about = [], Names(page, query)
     for (s, i, u, ws, title), sc in zip(rows, bm25(q, docs)):
         cover = (len(qs & set(ws)) + .8 * len(qs & set(title) - set(ws))) / len(qs)
         sc *= (.3 + cover) * weigh(s)
@@ -118,10 +290,12 @@ def score_units(page, query):
             sc *= 1 + .5 * len(pairs & set(zip(ws, ws[1:]))) / len(pairs)
         if digits:  # the answer is a number that the question did not already contain
             new = {x.strip(".,") for x in NUM.findall(re.sub(r"\[\d+\]", "", u))} - given
-            sc *= 1.3 if any(not (by_year and YEAR.match(x)) for x in new) else .45
+            sc *= 1.3 if any(not (by_year and YEAR.match(x)) for x in new) or COUNT.search(u) else .45
         if u.startswith("[Image:") or CAPTION.match(u) and s.kind != "table":
             sc *= .5  # captions repeat the question's words without answering it
-        if s.kind == "table":  # a row whose own label is in the question, like a country or a year
+        k = about.about(s, i, u)
+        sc *= k
+        if s.kind == "table" and k > .3:  # a row whose own label is in the question, like a country or a year
             labels = [set(words(c)) for c in u.strip("| ").split(" | ")[:3]]
             if any(c and c <= qs for c in labels):
                 sc *= 2
@@ -139,6 +313,8 @@ def rank_all(page, query):
     whole = bm25(q, [[(words(s.title), 5), (b, 1)] for s, b in zip(page.slices, body)])
     whole = [sc * (.5 + len(qs & set(b + words(s.title))) / len(qs)) * weigh(s) * (.4 if len(b) < 4 else 1)
              for s, b, sc in zip(page.slices, body, whole)]
+    away = Names(page, query).away
+    whole = [w * (.3 if s.slice_id in away else 1) for s, w in zip(page.slices, whole)]
     top = max(whole, default=0) or 1
     whole = {s.slice_id: w / top for s, w in zip(page.slices, whole)}
     # A sentence counts for more inside a section about the same subject.
@@ -171,7 +347,7 @@ def short_name(title, most=60):
 
 
 def passages(page, query, scored, most=2):
-    out, used = [], set()
+    out, used, rows = [], set(), Names(page, query).rows
     top = scored[0][0] if scored else 0
     for sc, s, i in scored:
         if len(out) == most or sc < .45 * top:
@@ -180,13 +356,14 @@ def passages(page, query, scored, most=2):
             continue
         body = units(s)[1]
         if s.kind == "table":
-            picks = sorted([i for x, t, i in scored if t is s and x >= .6 * sc][:5])
+            picks = sorted([n for x, t, n in scored if t is s and (x >= .6 * sc or n != i and rows[s.slice_id][0][n] in rows[s.slice_id][1])][:5])
             p = cut(s, 0, picks=picks)
             name = squash(body[i].strip("| ").replace(" | ", ", "))
             used |= {(s.slice_id, n) for n in range(len(body))}  # one entry per table
         else:
-            a, b = max(0, i - 1), min(len(body) - 1, i + 1)
-            p, name = cut(s, a, b), body[i]
+            lead = subjects(s)[i]
+            a, b = lead if 0 < i - lead < 4 else max(0, i - 1), min(len(body) - 1, i + 1)
+            p, name = cut(s, a, b), body[i] if lead == i else body[lead][:80] + (" " if len(body[lead]) <= 80 else "... ") + body[i]
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
         if p.tokens < .8 * s.tokens:
             name = name if len(name) <= 170 else name[:167] + "..."
@@ -198,7 +375,7 @@ def passages(page, query, scored, most=2):
 def outline(page, query, most):
     ranked, scored = rank_all(page, query)
     order = [s for _, s in ranked]
-    for n, p in enumerate(passages(page, query, scored)):
+    for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored)):
         order.insert(2 * n, p)  # quote, best section, second quote, next section
     return [{"slice_id": s.slice_id, "kind": s.kind, "title": s.title, "tokens": s.tokens}
             for s in order[:most]]
@@ -226,6 +403,12 @@ def best_sentence(page, query):
         if s.kind != "table" and 20 <= len(u) <= 400:
             return u
     return ""
+
+
+def best_line(page, query, s):
+    """The row or sentence of this slice that fits the question best."""
+    base, body = s.slice_id.partition("~")[0], set(units(s)[1])
+    return next((u for _, t, i in rank_all(page, query)[1] if t.slice_id == base and (u := units(t)[1][i]) in body), "")
 
 
 def trust(page):

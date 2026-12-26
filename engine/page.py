@@ -450,13 +450,34 @@ def parse_html(html, url):
     return finish(page)
 
 
+def md_table(lines):
+    """A Markdown table as tidy rows, or nothing when these lines are not one."""
+    rows = [[re.sub(r"\\([~$*_|<>#-])", lambda m: m[0] if m[1] == "|" else m[1], c.strip()) for c in re.split(r"(?<!\\)\|", x.strip().strip("|"))] for x in lines]
+    if len(rows) < 3 or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
+        return ""
+    n = len(rows[0])
+    rows = [(x + [""] * n)[:max(n, len(x))] for x in rows]
+    return "\n".join("| " + " | ".join(x) + " |" for x in [rows[0], ["---"] * n, *rows[2:]])
+
+
 def parse_text(text, url, title=""):
     page = Page(url, title=title or url.rsplit("/", 1)[-1], raw=text)
     b = Builder(page)
     lines, fence = text.split("\n"), False
-    for line in lines:
+    skip = 0
+    for i, line in enumerate(lines):
+        if i < skip:
+            continue
         if line.startswith("```"):
             fence = not fence
+        if not fence and line.lstrip().startswith("|"):
+            skip = next((j for j in range(i, len(lines)) if not lines[j].lstrip().startswith("|")), len(lines))
+            if md := b.safe(md_table(lines[i:skip])):
+                name = f"{b.title()} (table)"
+                b.pending.append(("table", name, md))
+                b.push(md + "\n" if tokens(md) <= INLINE_TABLE else f"[Table: {name}, in its own slice]\n")
+                continue
+            skip = 0
         m = None if fence else re.match(r"(#{1,6})\s+(.+)", line)
         if m:
             b.flush()
