@@ -486,7 +486,7 @@ def score_units(page, query):
             new = {x.strip(".,") for x in NUM.findall(re.sub(r"\[\d+\]", "", u))} - given
             sc *= 1.3 if any(not (by_year and YEAR.match(x)) for x in new) or COUNT.search(u) else .45
         if (m := BESIDES.match(u)) and len(qs & set(words(m[1]))) >= 2:
-            sc *= .5  # "In addition to the main conference papers, ..." goes on about others
+            sc *= .3  # "In addition to the main conference papers, ..." goes on about others
         if measure:
             sc *= 2.5 if measure.search(u) else .5  # "1 carry-on bag" has a number, but no size
         if u.startswith("[Image:") or CAPTION.match(u) and s.kind != "table":
