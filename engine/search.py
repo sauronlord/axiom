@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from itertools import zip_longest
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -18,7 +18,7 @@ from .facts import asked_kinds, asks_about_someone, key_lines, person, release_r
 from .library import MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
-from .rank import ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, role_topic, role_words, trust, words
+from .rank import ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
 from .safety import scrub
 from .works import referenced, titled
 
@@ -189,7 +189,8 @@ async def site_search(fetcher, search_url, query, account):
 def canon(url):
     u = urlsplit(url)
     q = [(k, v) for k, v in parse_qsl(u.query) if not k.startswith("utm_") and k not in ("ref", "gclid", "fbclid")]
-    return (u.hostname or "").removeprefix("www."), u.port, u.path.rstrip("/") or "/", urlencode(sorted(q))
+    path = re.sub(r"^/en[-_][a-z]{2}(?=/)", "/en", u.path, flags=re.I)  # the same page for another region
+    return (u.hostname or "").removeprefix("www."), u.port, path.rstrip("/") or "/", urlencode(sorted(q))
 
 
 def clean(url):
@@ -256,17 +257,33 @@ async def announcements(client, query):
 FIRST_HAND = re.compile(r"\b(?:prizes?|awards?|awarded|laureates?|official|first-party|history|pricing|price|limits?|quotas?|security)\b", re.I)
 
 
-async def first_hand(client, query, topic, days):
+BRANDS = {"azure": "microsoft.com", "gcp": "google.com", "firebase": "google.com", "aws": "amazon.com"}  # a product family whose maker has another name
+
+
+def makers(name, hits):
+    """The site of whoever makes a product, seen from which sites come up for it: supabase.com for Supabase."""
+    named, seen = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9]+", name)}, Counter()
+    for h in hits:
+        labels = (urlsplit(h["url"]).hostname or "").removeprefix("www.").split(".")
+        if len(labels) > 1 and labels[-1] in ("com", "io", "dev", "org", "net", "ai", "app", "co", "sh"):
+            site = ".".join(labels[-2:])
+            seen[site] += 3 * (labels[-2] in named or any(BRANDS.get(n) == site for n in named)) + bool(named & set(labels[:-2]))
+    return [s for s, n in seen.most_common(1) if n > 1]
+
+
+async def first_hand(client, query, topic, days, more=""):
     """Pages by the organisation or place the question names, since it knows its own dates, prizes and prices best."""
     if not topic and not asked_kinds(query) and not FIRST_HAND.search(query):
         return []
-    sites = await own_sites(client, query)
     name = topic and max(phrases(query), key=len, default="")  # "AWS Lambda pricing price cost", without the rest of the question
-    asks = [(q, s) for s in sites for q in dict.fromkeys(x for x in (f"{query} {topic}".strip(), name and f"{name} {topic}") if x)]
+    sites, docs = await gather(PROVIDER_SECONDS, own_sites(client, query), web_search(client, f"{name} {topic} official documentation", days) if name else asyncio.sleep(0, []))
+    docs = docs or []
+    sites = sites or makers(name, docs) if name else sites or []
+    asks = [(q, s) for s in sites for q in dict.fromkeys(x for x in ((f"{name} {topic}", f"{name} {more}") if name and more else (f"{query} {topic}".strip(), name and f"{name} {topic}")) if x)]
     lists = await asyncio.gather(*(web_search(client, f"{q} site:{s}", days) for q, s in asks))
     sites = [s for _, s in asks]
     inside = lambda u, s: ("." + (urlsplit(u).hostname or "")).endswith("." + s)
-    lists = [[h | {"own": s} for h in l if inside(h["url"], s) and not foreign(h["url"]) and not re.search(r"\?.*(?:format=json|search)|^https?://api\.", h["url"])][:5] for l, s in zip(lists, sites)]
+    lists = [[h | {"own": s} for h in l if inside(h["url"], s) and not foreign(h["url"]) and not re.search(r"\?.*(?:format=json|search)|^https?://api\.", h["url"])][:5] for l, s in zip([docs] * len(set(sites)) + lists, list(dict.fromkeys(sites)) + sites)]
     return [h for group in zip_longest(*lists) for h in group if h]
 
 
@@ -361,9 +378,9 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             asks.append(web_search(fetcher.client, f"{query} for {role}", max_age_days))
         newest = bool(NEWEST.search(query))
         if topic := role_topic(role):
-            asks.append(web_search(fetcher.client, f"{query} {topic}", max_age_days))
+            asks.append(web_search(fetcher.client, f"{subject_of(query)} {topic}", max_age_days))
         prize, paper, report, news, own, *lists = await gather(GATHER_SECONDS, laureates(fetcher.client, query), titled(fetcher.client, query), filings(fetcher.client, query), announcements(fetcher.client, query),
-                                                       first_hand(fetcher.client, query, role_topic(role) or "", max_age_days), *asks)
+                                                       first_hand(fetcher.client, query, role_topic(role) or "", max_age_days, role_topic(role, 1) or ""), *asks)
         lists = [l for l in lists if isinstance(l, list)]
         hits = referenced(query) + (prize or []) + (paper if isinstance(paper, list) else []) + (report if isinstance(report, list) else []) + (news if isinstance(news, list) else [])
         if not hits and not role:
@@ -371,6 +388,12 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         if isinstance(own, list) and not report and not news:
             hits += own
         hits += [h for group in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in group if h]
+        if role:
+            ours = {h["own"] for h in hits if h.get("own")} or makers(max(phrases(query), key=len, default=""), hits)  # the lookup may have been too slow
+            for h in hits:
+                if site := next((s for s in ours if ("." + (urlsplit(h["url"]).hostname or "")).endswith("." + s)), None):
+                    h["own"] = site
+            hits = [h for h in hits if not (foreign(h["url"]) and (h.get("own") or maker(h["url"], query)))]  # the same page in another language
     certain = sum(bool(h.get("original")) for h in hits)
     hits = dedupe(hits)[:certain + 5 if certain else CANDIDATES]  # with the document itself in hand, a few others are enough
     tell("reading", len(hits))
@@ -497,11 +520,14 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 t = max(t, .7)
         if role and p and not search_url and (h.get("own") or maker(h["url"], query)):
             # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
-            path = urlsplit(h["url"]).path.lower()
-            if re.search(r"/(?:blogs?|news|whats-new|press|events?|posts?|resources/insights)(?:/|$)", path) or re.match(r"blogs?\.", urlsplit(h["url"]).hostname or ""):
-                score -= .25
-            elif set(words(path.strip("/").rsplit("/", 1)[-1].replace("-", " "))) & set(words(role_topic(role) or "")):
+            path = re.sub(r"(?:/index)?\.\w{2,4}$", "", urlsplit(h["url"]).path)
+            last = re.sub(r"(?<=[a-z])(?=[A-Z])|[-_]", " ", path.strip("/").rsplit("/", 1)[-1])  # "ServiceQuotas", "security-model"
+            if re.search(r"/(?:blogs?|news|whats-new|press|events?|posts?|answers|questions|community|resources/insights)(?:/|$)", path, re.I) or re.match(r"(?:\w*blogs?|\w*community|forums?|discuss)\.", urlsplit(h["url"]).hostname or ""):
+                score -= .6
+            elif set(words(last)) & set(words(role_topic(role) or "")):
                 score += .5
+        if role and p and not search_url and (thing := set(words(max(phrases(query), key=len, default=""))[1:])) and not thing & set(words(re.sub(r"[-_/.]", " ", urlsplit(h["url"]).path) + " " + h["name"])):
+            score -= .5  # "Azure security benchmark" is not about Azure Functions
         if id(h) in replaced and not (h.get("original") and h.get("date") or h.get("release") in told):  # the period asked for, though newer ones exist
             score -= 1.2
             why.append(replaced[id(h)])

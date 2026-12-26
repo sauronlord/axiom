@@ -542,7 +542,8 @@ def md_table(lines):
 
 
 def parse_text(text, url, title=""):
-    page = Page(url, title=title or url.rsplit("/", 1)[-1], raw=text)
+    first = re.search(r"\A(?:---\n.*?\n---\n)?\s*# +(\S[^\n]{2,150})", text, re.S)  # a Markdown page says its title in its first heading
+    page = Page(url, title=title or (squash(re.sub(r"<[^>]*>", "", first[1])) if first else "") or url.rsplit("/", 1)[-1], raw=text)
     b = Builder(page)
     lines, fence = text.split("\n"), False
     skip = 0

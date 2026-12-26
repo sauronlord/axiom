@@ -1,4 +1,4 @@
-"""Plays the engine as a plain agent does: python bench/agent.py [version|two|table|filing|claim] [held-out|fresh] [-v]
+"""Plays the engine as a plain agent does: python bench/agent.py [version|two|table|filing|claim|role] [held-out|fresh|unseen] [-v]
 
 For each question the agent makes one or more short keyword searches. For each it inspects the first three results with the same
 words and opens only the first part of each. A question is solved when every fact stands in what was opened. The questions are our
@@ -10,7 +10,7 @@ import engine.search as search
 from bench.sources import keeping, remember
 from engine.library import release_dates
 from engine.page import tokens
-from engine.rank import get_slice, outline
+from engine.rank import get_slice, outline, role_view
 from server import OUTLINE, listing
 
 
@@ -140,25 +140,71 @@ FRESH = {
 }
 
 
+def roles(product, finance, engineering, security):
+    asks = [(f"{product} production review", x) for x in ("finance", "engineering", "security")]
+    return asks, finance + engineering + security
+
+
+UNSEEN = {
+    "version": [
+        (newest("Ruby feature version", "March 1 2025", "official ruby-lang.org news"), [day(2024, 12, 25), day(2023, 12, 25)]),
+        (newest("Go feature version", "March 1 2025", "official Go blog"), [day(2025, 2, 11), day(2024, 8, 13)]),
+        (newest("Ubuntu LTS release", "January 31 2025", "official Ubuntu release notes"), [day(2024, 4, 25), day(2022, 4, 21)]),
+    ],
+    "two": [
+        (["CN Tower opening year Toronto", "Hubble Space Telescope namesake origin of name", "birth year of the astronomer the Hubble Space Telescope is named for"], ["1976", "Edwin", "1889"]),
+        (["Nobel Prize laureate discovery of penicillin born in Scotland", "Brown University year founded history"], ["Fleming", "1945", "1764"]),
+        (["Tower Bridge London opening year", "Nobel Physics laureate discovery of the neutron prize year"], ["1894", "Chadwick", "1935"]),
+        (["Sagrada Familia architect Barcelona", "biography birth year of the architect of the Sagrada Familia", "Galileo spacecraft NASA launch year"], ["Gaud", "1852", "1989"]),
+    ],
+    "table": [
+        (["2008 Beijing Summer Olympics medal table Kenya gold silver bronze country row"], [r"Kenya[^\n]*\| 6 \| 4 \| 6"]),
+        (["2006 FIFA World Cup final standings all rounds Italy goals for goals against"], [r"Italy[^\n]*\| 12 \| 2"]),
+        (["2010 United States census population by state Nevada population 2010"], [r"Nevada[^\n]*2,700,551"]),
+        (["2016 Canadian census population by province and territory Manitoba population 2016"], [r"Manitoba[^\n]*1,278,365"]),
+    ],
+    "filing": [
+        (["Walmart fiscal 2020 Form 10-K Consolidated Balance Sheets total assets January 31 2020"], ["236,495"]),
+        (["Coca-Cola 2021 Form 10-K Consolidated Balance Sheets total assets December 31 2021"], ["94,354"]),
+        (["Starbucks fiscal 2022 Form 10-K Consolidated Balance Sheets total assets October 2 2022"], ["27,978"]),
+    ],
+    "claim": [
+        (["Gideon v. Wainwright 372 U.S. 335 (1963) majority opinion right to counsel indigent defendant"], [r"cannot\s+be\s+assured\s+a\s+fair\s+trial"]),
+        (["Tinker v. Des Moines 393 U.S. 503 (1969) majority opinion students freedom of speech at school"], [r"schoolhouse\s+gate"]),
+        (["RFC 7234 HTTP caching heuristic freshness warning 113 age greater than"], [r"24\s+hours"]),
+        (["RFC 6455 WebSocket control frame maximum payload length and fragmentation"], [r"125", r"MUST\s+NOT\s+be\s+fragmented"]),
+        (["PEP 572 assignment expressions Python version status"], [r"3\.8"]),
+        (["RFC 6265 cookies minimum number of cookies per domain and bytes per cookie user agent"], [r"4096", r"50\s+cookies"]),
+    ],
+    "role": [
+        roles("Azure Functions", [r"(?i)1 million|1,000,000"], [r"(?i)10 minutes|230 seconds|1\.5 GB|4,?096 MB"], [r"(?i)managed identit|encrypted at rest"]),
+        roles("Amazon DynamoDB", [r"25 GB"], [r"400 KB"], [r"(?i)encrypt\w* (?:all \w+ \w+ )?at rest"]),
+        roles("Amazon SQS", [r"(?i)1 million"], [r"(?i)256 Ki?B|1 Mi?B|120,000"], [r"(?i)SSE|server-side encryption"]),
+        roles("Supabase", [r"\$25"], [r"(?i)max(?:imum)? (?:\w+ )?(?:connections|size)|connections"], [r"SOC ?2"]),
+    ],
+}
+
+
 async def main(kinds, verbose):
     search.PROVIDERS = [remember(p) for p in search.PROVIDERS]
-    tasks = HELD_OUT if "held-out" in sys.argv else FRESH if "fresh" in sys.argv else TASKS
+    tasks = HELD_OUT if "held-out" in sys.argv else FRESH if "fresh" in sys.argv else UNSEEN if "unseen" in sys.argv else TASKS
     f, room = keeping(), asyncio.Semaphore(3)
 
     async def ask(q, log):
+        q, role = q if isinstance(q, tuple) else (q, None)
         size, opened, t = 0, [], time.monotonic()
         try:
-            found = await asyncio.wait_for(search.find(f, q), 20)
+            found = await asyncio.wait_for(search.find(f, q, role), 20)
         except Exception as e:
             log.append(f"    find {e!r} | {q}")
             return 0, [], 20
         took = time.monotonic() - t
         size += tokens(json.dumps(found))
-        log.append(f"    {took:.0f}s {q[:120]}")
+        log.append(f"    {took:.0f}s {q[:120]}{' | ' + role if role else ''}")
         for r in found[:3]:
             try:
                 p = await asyncio.wait_for(f.page(r["url"]), 25)
-                o = listing(await asyncio.to_thread(outline, p, q, OUTLINE, await release_dates(f.client, q)))
+                o = listing(await asyncio.to_thread(outline, p, role_view(q, role), OUTLINE, await release_dates(f.client, q)))
                 text = get_slice(p, o[0]["slice_id"]).content
                 size += tokens(json.dumps(o)) + tokens(text)
                 opened.append(text)
@@ -180,10 +226,10 @@ async def main(kinds, verbose):
         out = await asyncio.gather(*(play(*t) for t in tasks[kind]))
         for (asks, _), (missing, size, took, log) in zip(tasks[kind], out):
             if verbose:
-                print(("SOLVED" if not missing else "MISSED"), size, asks[0][:80], "" if not missing else f"no {[m[:22] for m in missing]}")
+                print(("SOLVED" if not missing else "MISSED"), size, str(asks[0])[:80], "" if not missing else f"no {[m[:22] for m in missing]}")
                 print("\n".join(log) if missing or "-a" in sys.argv else "", end="\n" if missing else "")
         print(f"{kind:8} solved {sum(not x[0] for x in out)} of {len(out)}  typical total reply {sorted(x[1] for x in out)[len(out) // 2]} tokens  slowest find {max(x[2] for x in out):.0f}s", flush=True)
     await f.close()
 
 if __name__ == "__main__":
-    asyncio.run(main([k for k in TASKS if k in sys.argv] or list(TASKS), "-v" in sys.argv))
+    asyncio.run(main([k for k in UNSEEN if k in sys.argv] or list(UNSEEN), "-v" in sys.argv))

@@ -12,9 +12,9 @@ STOP = set("a an the of to in on for and or is are was were be been do does did 
            "would will i we you my our your it its this that these those with from by at as if there here has have had about into than then s t".split())
 # What each line of work tends to need. Matched against the words in the role.
 ROLES = [
-    (r"financ|account|procure|buyer|purchas|budget|cfo|sales", "pricing price cost fee charge billing billed plan invoice month minimum contract discount free included requests usd"),
-    (r"engineer|develop|program|devops|sre|architect|technical", "limits quotas configuration memory maximum reference api documentation cpu runtime request latency timeout code error version"),
-    (r"secur|privacy|complian|risk|audit|ciso", "security isolation encryption key compliance sandbox vulnerability patch breach incident certification threat access data"),
+    (r"financ|account|procure|buyer|purchas|budget|cfo|sales", "pricing free tier price cost included month requests plan fee charge billing billed invoice minimum contract discount usd"),
+    (r"engineer|develop|program|devops|sre|architect|technical", "limits quotas maximum memory timeout size configuration cpu request reference api documentation runtime latency code error version"),
+    (r"secur|privacy|complian|risk|audit|ciso", "security encryption data protection at rest key isolation compliance sandbox vulnerability patch breach incident certification threat access"),
     (r"legal|law|counsel|paralegal", "law statute regulation court case liability section act ruling clause terms"),
     (r"official|government|council|regulat|public|inspector", "permit licence regulation requirement guidance public health community code council programme"),
     (r"market|communicat|brand", "audience campaign customer story positioning brand competitor"),
@@ -60,15 +60,24 @@ def role_words(role):
     return out
 
 
-def role_topic(role):
+OCCASION = re.compile(r"\b(?:launch|production|buying|purchase|adoption|readiness|vendor|evaluation|assessment|review|decision)\b ?", re.I)
+
+
+def subject_of(query):
+    """What a question is about, without the occasion for asking: "AWS Lambda launch review" is about AWS Lambda."""
+    rest = OCCASION.sub("", query).strip()
+    return rest if re.search(r"[A-Z]", rest) else query
+
+
+def role_topic(role, part=0):
     """The few words to search for on behalf of a role, or None for a role we know nothing about."""
-    return next((" ".join(extra.split()[:3]) for pat, extra in ROLES if role and re.search(r"\b(?:" + pat + ")", role, re.I)), None)
+    return next((" ".join(extra.split()[3 * part:3 * part + 3]) for pat, extra in ROLES if role and re.search(r"\b(?:" + pat + ")", role, re.I)), None)
 
 
 def role_view(query, role):
     """The question as a role means it, for choosing the part of a page to show."""
     extra = next((x for pat, x in ROLES if role and re.search(r"\b(?:" + pat + ")", role, re.I)), "")
-    return f"{query} {' '.join(extra.split()[:9])}".strip()
+    return f"{subject_of(query) if extra else query} {' '.join(extra.split()[:9])}".strip()
 
 
 def bm25(query, docs):
@@ -100,6 +109,9 @@ def asked_rows(s, query):
     """Rows whose own label stands in the question, such as "Total current assets": {row number: words in the label}"""
     if s.kind != "table":
         return {}
+    cells = [c.strip() for u in units(s)[1][1:] for c in u.strip().strip("|").split("|")]
+    if len(cells) > 60 and sum(not c for c in cells) > .55 * len(cells):
+        return {}  # the drawing of a knock-out bracket, whose lines are not rows about anyone
     q, asked, at = words(query), set(name(query)), {}
     for i, w in enumerate(q):
         at.setdefault(w, []).append(i)
@@ -369,6 +381,7 @@ def score_units(page, query):
     own = set(words(re.split(r"\s+[-|–—]\s+", page.title)[0]))  # an info box carries the page's name, which is no table's name
     called = {s.slice_id for s in page.slices if s.kind == "table" and set(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) != own and len(t := words(SUFFIX.sub("", s.title.split(" > ")[-1]))) > 1 and set(zip(t, t[1:])) <= runs}
     short = {w for w in re.findall(r"\b[A-Z]{2,4}\b", query)} - set(re.findall(r"\b[A-Z]{2,4}\b", page.title))
+    short |= {k for k, said in COLUMNS.items() if re.search(said, query, re.I)}
     heads = {s.slice_id: bool(short & set(re.findall(r"\b[A-Z]{2,4}\b", " ".join(units(s)[0])))) for s in page.slices if s.kind == "table"} if short else {}
     accounts = bool(re.search(r"\b(?:10-?[KQ]|20-?F|annual report|fiscal|balance sheet)\b", query, re.I))
     held = bool(HOLDING.search(query))
@@ -450,6 +463,9 @@ def score_units(page, query):
             sc *= .4
         out.append((sc, s, i))
     return sorted(out, key=lambda x: -x[0])
+
+
+COLUMNS = {"GF": r"\bgoals (?:for|scored)\b", "GA": r"\bgoals (?:against|conceded)\b", "GD": r"\bgoal difference\b", "ERA": r"\bearned run average\b"}  # what sports tables call their columns
 
 
 HOLDING = re.compile(r"\b(?:holdings?|held|majority opinion|court.s opinion|opinion|ruling|ruled)\b|\bv\. ", re.I)
