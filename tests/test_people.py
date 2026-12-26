@@ -123,3 +123,38 @@ def test_a_bare_row_comes_with_the_sentence_that_says_who_it_is_about():
                    "<p>Ida Vane was an engineer who designed the Kell Bridge. She worked for forty years in the north of the country.</p>" + "<p>Later work covered ports, canals and roads in many places.</p>" * 12, "https://r.example/vane")
     said = get_slice(p, outline(p, "Ida Vane date of birth", 1)[0]["slice_id"]).content
     assert "12 June 1806" in said and "was an engineer who designed" in said
+
+
+def test_the_paper_several_pages_cite_is_found():
+    from engine.search import cited_paper
+    page = lambda n, body: {"url": f"https://p{n}.example/post", "page": parse_html(f"<title>Post</title><p>About a model.</p>{body}", f"https://p{n}.example/post")}
+    refs = "".join(f"<a href='https://arxiv.org/abs/1801.0{i:04d}'>ref</a> " for i in range(20))
+    hits = [page(1, refs + "<a href='https://arxiv.org/abs/1706.03762'>paper</a>"), page(2, "<p>arXiv:1706.03762</p>"), page(3, "<p>No source.</p>")]
+    assert cited_paper(hits) == "https://arxiv.org/pdf/1706.03762"
+    assert cited_paper(hits[2:]) is None and cited_paper([hits[0]]) is None
+
+
+def test_an_abbreviated_body_leads_to_its_own_site():
+    import asyncio
+    import engine.library as lib
+
+    class Reply:
+        def __init__(self, data): self.data = data
+        def json(self): return self.data
+
+    async def answer(client, url, **k):
+        if "wikipedia" in url:
+            return Reply({"query": {"redirects": [{"from": "ZQXA", "to": "Zeta Quality Authority"}], "pages": [{"title": "Zeta Quality Authority", "pageprops": {"wikibase_item": "Q9"}}]}})
+        return Reply({"entities": {"Q9": {"claims": {"P856": [{"rank": "normal", "mainsnak": {"datavalue": {"value": "https://www.zqa.example/"}}}]}}}})
+    old, lib.polite = lib.polite, answer
+    try:
+        assert asyncio.run(lib.own_sites(None, "ZQXA registry of codes")) == ["zqa.example"]
+    finally:
+        lib.polite = old
+        lib.OWN.clear()
+
+
+def test_a_readable_page_stands_for_its_raw_twin():
+    from engine.search import dedupe
+    urls = ["https://d.example/codes/codes.xml", "http://www.d.example/codes/codes.xhtml", "https://d.example/other.txt"]
+    assert [h["url"] for h in dedupe([{"url": u} for u in urls])] == urls[1:]

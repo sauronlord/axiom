@@ -194,9 +194,11 @@ def canon(url):
 
 
 def one_page(url):
-    """The same for every format and region a page comes in: /limits/, /limits/index.md and /en_eu/limits.html"""
+    """The same for every format and region a page comes in: /limits/, /limits/index.md, /en_eu/limits.html and /limits/limits.xml"""
     host, port, path, q = canon(url)
-    return host, port, re.sub(r"(?:/index)?\.(?:md|html?)$|/index$", "", re.sub(r"^/en(?:[-_][a-z]{2})?(?=/.)", "", path, flags=re.I)), q
+    path = re.sub(r"^/en(?:[-_][a-z]{2})?(?=/.)", "", path, flags=re.I)
+    path = re.sub(r"(?:/index)?\.(?:md|x?html?|txt|xml|csv)$|/index$", "", path)
+    return host, port, re.sub(r"/([^/]{4,})/\1$", r"/\1", path), q
 
 
 def clean(url):
@@ -212,7 +214,9 @@ def dedupe(hits):
     for h in hits:
         if h["url"].startswith(("http://", "https://")) and "@" not in urlsplit(h["url"]).netloc and (k := canon(h["url"])) not in seen:
             seen.add(k); out.append(h)
-    return out
+    raw = lambda h: bool(re.search(r"\.(?:xml|csv|txt)$", urlsplit(h["url"]).path, re.I))
+    readable = {one_page(h["url"])[::2] for h in out if not raw(h)}
+    return [h for h in out if not raw(h) or one_page(h["url"])[::2] not in readable]  # the same list as bare data
 
 
 MAKER_ENDS = r"(?:-?lang|project|js|db|sql|soft|hq|labs|foundation|software)?"
@@ -228,6 +232,23 @@ def maker(url, query):
         return True
     names = {n.lower() for n in re.findall(r"\b[A-Z][A-Za-z0-9]+\b", query)}
     return any(re.fullmatch(re.escape(n) + MAKER_ENDS, labels[-2]) for n in names)
+
+
+RESEARCH = re.compile(r"\b(?:papers?|et al|preprint|arxiv|BLEU|top-[15]|ImageNet|mAP(?:-?\d+)?|perplexity|F1|ablation|state[- ]of[- ]the[- ]art)\b")
+ARXIV_ID = re.compile(r"(?:arxiv\.org/(?:abs|pdf|html)/|arxiv:\s?|/(?:abs|papers?|pdf)/)(\d{4}\.\d{4,5})(?!\d)", re.I)
+
+
+def cited_paper(hits):
+    """The paper that several of the pages found are about, by the arXiv number they give: a question seldom quotes the exact title."""
+    votes = {}
+    for n, h in enumerate(hits):
+        if p := h.get("page"):
+            own = set(ARXIV_ID.findall(h["url"]))
+            ids = own or set(ARXIV_ID.findall(" ".join(u for u, _ in p.links) + " " + p.text[:100_000]))
+            for i in ids:  # a page with one number is about that paper, one with fifty is a list of references
+                votes.setdefault(i, []).append(2 if own else 1 / len(ids) ** .5)
+    best = max(votes, key=lambda i: sum(votes[i]), default=None)
+    return f"https://arxiv.org/pdf/{best}" if best and (len(votes[best]) > 1 or sum(votes[best]) >= 1) else None
 
 
 def concerns(h, query):
@@ -272,7 +293,7 @@ async def announcements(client, query):
     return [h for l in lists if isinstance(l, list) for h in l]
 
 
-FIRST_HAND = re.compile(r"\b(?:prizes?|awards?|awarded|laureates?|official|first-party|history|pricing|price|limits?|quotas?|security|registry|registries)\b", re.I)
+FIRST_HAND = re.compile(r"\b(?:prizes?|awards?|awarded|laureates?|official|first-party|history|pricing|price|limits?|quotas?|security|registry|registries|guidelines?|regulations?)\b", re.I)
 
 
 BRANDS = {"azure": "microsoft.com", "gcp": "google.com", "firebase": "google.com", "aws": "amazon.com"}  # a product family whose maker has another name
@@ -305,7 +326,7 @@ async def first_hand(client, query, topic, days, more=""):
     lists = await asyncio.gather(*(web_search(client, f"{q} site:{s}", days) for q, s in asks))
     sites = [s for _, s in asks]
     inside = lambda u, s: ("." + (urlsplit(u).hostname or "")).endswith("." + s)
-    lists = [[h | {"own": s} for h in l if inside(h["url"], s) and not foreign(h["url"]) and not re.search(r"\?.*(?:format=json|search)|^https?://api\.", h["url"])][:5] for l, s in zip([docs] * len(set(sites)) + lists, list(dict.fromkeys(sites)) + sites)]
+    lists = [[h | {"own": s} for h in l if inside(h["url"], s) and not foreign(h["url"]) and not re.search(r"\?.*(?:format=json|search)|^https?://(?:api|lists?|groups)\.|/archives/public/|public-comments", h["url"], re.I)][:5] for l, s in zip([docs] * len(set(sites)) + lists, list(dict.fromkeys(sites)) + sites)]
     return [h for group in zip_longest(*lists) for h in group if h]
 
 
@@ -443,6 +464,15 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     await read_all(fetcher, extra, account, min(4, left()))
     hits += [h for h in extra if h.get("page")]
 
+    if not search_url and not role and RESEARCH.search(query) and not any(h.get("original") for h in hits) and left() > 5 and (paper := cited_paper(hits)):
+        first = next((h for h in hits if canon(h["url"]) == canon(paper)), {"url": paper, "title": "", "snippet": ""})
+        if not first.get("page"):
+            await read_all(fetcher, [first], account, min(6, left() - 2))
+        asked = set(words(query)) - {"paper", "arxiv", "preprint"}
+        if (p := first.get("page")) and len(asked & set(words(p.text[:200_000]))) >= .6 * len(asked):
+            first["original"] = first["cited"] = True
+            hits = [first] + [h for h in hits if h is not first]
+
     listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b|\bDisambiguation pages\b")
 
     about = [n for n in phrases(query) if " " in n] or phrases(query)
@@ -576,6 +606,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 t = max(t, .7)
                 if id(h) in exact:
                     score += 1.5
+        if h.get("own") and p and not role and not search_url and (asked := set(words(query))):
+            score += .6 * len(asked & set(words(re.sub(r"[-_/.]", " ", urlsplit(h["url"]).path) + " " + h["name"]))) / len(asked)  # of a body's many pages, the one named like the question
         ours = not role or concerns(h, query)
         if role and p and not search_url and (h.get("own") or maker(h["url"], query)):
             # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
@@ -629,7 +661,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             first = outline(p, query, 1)
             if first and re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]):
                 return 1
-        return 2 if h.get("original") else len(out)
+        return 2 if h.get("original") and not h.get("cited") else len(out)
     if out:
         del out[await asyncio.to_thread(certain):]
 

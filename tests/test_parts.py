@@ -93,3 +93,12 @@ def test_short_ids_open_the_same_part():
     p = page(f"<h2>One</h2><p>{FILL} The pump limit is 40 bar. {FILL}</p><h2>Two</h2><p>{FILL} The pump limit rises to 60 bar. {FILL}</p>")
     for o in outline(p, "pump limit bar", 6):
         assert get_slice(p, brief(o["slice_id"])).content == get_slice(p, o["slice_id"]).content
+
+
+def test_a_small_hole_between_two_quotes_is_filled():
+    from engine.rank import closed
+    from engine.page import Slice
+    s = Slice("s1-x", "section", "X", " ".join(f"This is plain sentence number {i} of the section." for i in range(40)))
+    other = Slice("s2-y", "section", "Y", s.content)
+    assert [x[2:] for x in closed([(2, s, 6, 7), (1, s, 0, 1), (1, other, 3, 4)])] == [(0, 7), (3, 4)]
+    assert len(closed([(2, s, 0, 1), (1, s, 30, 31)])) == 2

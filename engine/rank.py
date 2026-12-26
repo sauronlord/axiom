@@ -666,7 +666,25 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
             quoted |= lines
             picked.append(x)
             room -= p.tokens
-    return join([cut(s, a, b) for _, s, a, b in picked])
+    return join([cut(s, a, b) for _, s, a, b in closed(picked)])
+
+
+GAP = 130  # tokens
+
+
+def closed(picked):
+    """Two stretches of one section with little between them become one: the exception often stands in the sentences left out."""
+    out = []
+    for x in picked:
+        v, s, a, b = x
+        size = [len(u) / 4 for u in units(s)[1]]
+        near = next((n for n, y in enumerate(out) if y[1] is s and s.kind == "section" and sum(size[min(b, y[3]) + 1:max(a, y[2])]) <= GAP), None)
+        if near is None:
+            out.append(x)
+        else:
+            y = out[near]
+            out[near] = (y[0], s, min(a, y[2]), max(b, y[3]))
+    return out
 
 
 def join(parts):

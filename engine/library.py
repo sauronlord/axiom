@@ -318,12 +318,20 @@ async def own_sites(client, query, most=2):
     names = list(dict.fromkeys(names))[:12]
     ask = [n for n in names if n not in OWN]
     if ask:
-        r = await polite(client, "https://www.wikidata.org/w/api.php", timeout=4, params={"action": "wbgetentities", "sites": "enwiki", "titles": "|".join(ask), "props": "claims|sitelinks", "sitefilter": "enwiki", "format": "json"})
-        known = {e["sitelinks"]["enwiki"]["title"]: e for e in r.json().get("entities", {}).values() if e.get("sitelinks", {}).get("enwiki")}
+        # Wikipedia knows that "IANA" is the Internet Assigned Numbers Authority. Wikidata on its own does not.
+        r = await polite(client, "https://en.wikipedia.org/w/api.php", timeout=4, params={"action": "query", "titles": "|".join(ask), "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item", "format": "json", "formatversion": 2})
+        q = r.json().get("query", {})
+        leads = {x["from"]: x["to"] for x in q.get("normalized", []) + q.get("redirects", []) if not x.get("tofragment")}
+        item = {x["title"]: x["pageprops"]["wikibase_item"] for x in q.get("pages", []) if x.get("pageprops", {}).get("wikibase_item")}
+        full = {n: item.get(leads.get(leads.get(n, n), leads.get(n, n))) for n in ask}
+        known = {}
+        if ids := list(dict.fromkeys(i for i in full.values() if i)):
+            r = await polite(client, "https://www.wikidata.org/w/api.php", timeout=4, params={"action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"})
+            known = r.json().get("entities", {})
         if len(OWN) > 2000:
             OWN.clear()
         for n in ask:
-            claims = known.get(n, {}).get("claims", {}).get("P856", [])
+            claims = known.get(full[n], {}).get("claims", {}).get("P856", [])
             claims = sorted((c for c in claims if c["rank"] != "deprecated"), key=lambda c: c["rank"] != "preferred")
             url = next((v for c in claims if (v := c["mainsnak"].get("datavalue", {}).get("value"))), "")
             OWN[n] = (urlsplit(url).hostname or "").removeprefix("www.")
