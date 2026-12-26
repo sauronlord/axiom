@@ -59,6 +59,7 @@ class Page:
 MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 _M = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 DATE = re.compile(rf"(\d{{4}})-(\d\d?)-(\d\d?)|(\d\d?)(?:st|nd|rd|th)?\s+{_M},?\s+(\d{{4}})|{_M}\s+(\d\d?)(?:st|nd|rd|th)?,?\s+(\d{{4}})", re.I)
+RAISED = re.compile(r"\s*[-−–+±]?(?:\d{1,3}|[a-z])\s*")  # a power, not the "st" of "21st"
 LABEL = re.compile(r"\b(?:last\s+(?:updated|modified|reviewed|revised|changed)|updated|modified|revised|published|posted|issued|date)\b(?:\s+on)?\s*[:\-–]?\s*", re.I)
 
 
@@ -271,6 +272,10 @@ def table_md(t):
                     row.append(""); c += 1
                     continue
                 break
+            for x in cell.find_all("sup"):
+                if not x.find("a") and x.previous_sibling and RAISED.fullmatch(x.get_text()):
+                    x.replace_with("^" + x.get_text().strip())
+                    cell.smooth()
             val = squash(cell.get_text(" ")).replace("|", "\\|")
             if not val and (img := next((x for x in cell.descendants if isinstance(x, Tag) and x.name == "img" and x.get("alt") is not None), None)):
                 val = img["alt"]
@@ -284,6 +289,10 @@ def table_md(t):
     grid = [g for g in grid if any(g)]
     if not grid:
         return ""
+    top = next((x for x in t.find_all("tr") if x.get_text(strip=True) or x.find("img")), None)
+    if top and len(grid) > 3 and any(str(c.get("colspan", "1")) not in ("", "1") for c in top.find_all(["td", "th"], recursive=False)) and len(grid[0]) == len(grid[1]) and len(set(grid[0])) > 1 \
+            and any(a == b and a for a, b in zip(grid[0], grid[0][1:])) and all(not c or YEAR.match(c) or not re.match(r"[$€£(\-−]*\d", c) for c in grid[1]) and len({(a, b) for a, b in zip(grid[0], grid[1])}) == len(grid[0]):
+        grid = [[a if a == b or not b else f"{a} {b}".strip() for a, b in zip(grid[0], grid[1])], *grid[2:]]
     if wide > len(grid) or any(c.strip() in ("$", ")") for g in grid for c in g):  # nearly every row spans columns, as in company filings
         grid = tidy(grid)
     w = max(map(len, grid))
@@ -415,6 +424,8 @@ class Builder:
                     self.push(f" [Image: {alt}] ")
             elif n == "br":
                 self.push("\n")
+            elif n == "sup" and RAISED.fullmatch(t := ch.get_text()) and re.search(r"[\w)]$", "".join(self.buf[-2:])):
+                self.push(f"[{t.strip()}]" if ch.find("a") else f"^{t.strip()}")
             elif n in ("blockquote", "q", "pre", "code"):
                 if n in ("blockquote", "pre"):
                     self.newline()

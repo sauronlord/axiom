@@ -41,6 +41,8 @@ def amount(cell, dated=False):
     except ValueError:
         return None
     unit = (m[3] or "").lower()
+    if re.match(r"[$€£¥\s]*\(\s*[$€£¥]?\s*[\d.,]+\s*%?\s*\)", cell):
+        n = -abs(n)
     if unit in ("k", "m", "b") and re.match(r"\W*[$€£₹¥]", cell):  # "$5m" is money, "5 m" is a length
         return n * {"k": 1e3, "m": 1e6, "b": 1e9}[unit]
     return (-n if m[1] else n) * MANY.get(unit, 1)

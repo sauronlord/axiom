@@ -31,6 +31,15 @@ def asked_kinds(query):
     return [k for k in KINDS if k[1].search(query)]
 
 
+def named_version(query):
+    m = re.search(r"(?<![\w.\-/$])v?(\d{1,3}(?:\.\d{1,3}){1,2})(?![\w\-/]|\.\w)", re.split(r"\bas of\b", query)[0])
+    return m and m[1]
+
+
+def same_version(a, b):
+    return re.sub(r"(?:\.0)+$", "", a) == re.sub(r"(?:\.0)+$", "", b)
+
+
 def release_rows(page, query):
     """On a page that lists many releases with their dates, the first release of each series asked about: [(slice, unit number)]"""
     from .rank import units
@@ -38,6 +47,7 @@ def release_rows(page, query):
         return []
     found, limit = {}, as_of(query) or "9999"
     major = re.search(r"\b(\d+)\.x\b", query)
+    exact = named_version(query)
     for s in page.slices:
         head, body = units(s)
         column = None
@@ -61,7 +71,13 @@ def release_rows(page, query):
             parts = v[1].split(".")
             if major and parts[0] != major[1]:
                 continue
+            if exact:
+                if same_version(v[1], exact):
+                    found.setdefault("exact", []).append((len(u), s, i))
+                continue
             found.setdefault(tuple(parts[:2]), []).append((str(d), len(parts) > 2 and parts[2] != "0", s, i, u))
+    if exact:
+        return [min(found["exact"], key=lambda x: x[0])[1:]] if found else []
     if sum(map(len, found.values())) < 5 or len(found) < 2:
         return []
     if re.search(r"\bLTS\b", query):
@@ -219,7 +235,8 @@ def dated_lines(page, query, dates):
 
 def key_lines(page, query, dates=()):
     """The lines that answer directly, or [] when the question asks for no fact of a known kind."""
-    if lines := dated_lines(page, query, dates):
+    exact = named_version(query)
+    if lines := dated_lines(page, query, [d for d in dates if not exact or d[0].count(".") and exact.startswith(d[0])]):
         return lines
     if rows := release_rows(page, query):
         return rows

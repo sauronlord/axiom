@@ -340,7 +340,7 @@ def missing_names(page, query):
     toks = list(re.finditer(NAME, query))
     for n, m in enumerate(toks):
         w = m.group()
-        if w.lower() in STOP or w.isdigit() or re.fullmatch(r"(?:FY|CY|Q|H)\d{1,4}", w):  # a period, not a name
+        if w.lower() in STOP or w.isdigit() or PERIOD.fullmatch(w) or re.fullmatch(r"(?:FY|CY|Q|H)\d{1,4}", w):  # a period, not a name
             continue
         after = toks[n + 1].group() if n + 1 < len(toks) and query[m.end():toks[n + 1].start()].isspace() else ""
         if CODE.match(w):
@@ -584,11 +584,30 @@ def rank_page(page, query, dates):
     return sorted(out, key=lambda x: -x[0]), scored  # stable, so ties keep page order
 
 
+def group_of(body, i):
+    """The row above that names a group of rows: "Asia | Asia | Asia", or a label with nothing beside it."""
+    def is_group(u):
+        c = [x.strip() for x in re.split(r"(?<!\\)\|", u.strip().strip("|"))]
+        return len(c) > 1 and c[0] and (len(set(c)) == 1 or not any(c[1:])) and not re.search(r"\d{3}", c[0])
+    if is_group(body[i]):
+        return None
+    return next((n for n in range(i - 1, max(-1, i - 60), -1) if is_group(body[n])), None)
+
+
 def cut(s, first, last=None, picks=None):
     """Part of a slice, word for word. Its id alone is enough to find it again."""
     head, body = units(s)
     if picks is not None:
-        return Slice(f"{s.slice_id}~{'.'.join(map(str, picks))}", s.kind, s.title, "\n".join(head + [body[i] for i in picks]))
+        lead = {}
+        for i in picks:
+            if (g := group_of(body, i)) is not None and g not in picks:
+                lead[i] = g
+        rows, shown = [], None
+        for i in picks:
+            if i in lead and lead[i] != shown:
+                rows.append(body[lead[i]]); shown = lead[i]
+            rows.append(body[i])
+        return Slice(f"{s.slice_id}~{'.'.join(map(str, picks))}", s.kind, s.title, "\n".join(head + rows))
     text, line_of = "", [n for n, line in enumerate(s.content.split("\n")) for _ in ([line] if line.startswith("|") else sentences(line))]
     for i in range(first, last + 1):
         text += ("" if not text else " " if line_of[i] == line_of[i - 1] else "\n") + body[i]

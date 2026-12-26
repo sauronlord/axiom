@@ -57,6 +57,15 @@ async def check_url(url):
         raise EngineError("blocked", "Private network addresses are not allowed.")
 
 
+def check_peer(r):
+    """The name was looked up once for the check and once more to connect. The second answer must be public too."""
+    if os.environ.get("ENGINE_ALLOW_PRIVATE") == "1" or not (line := r.extensions.get("network_stream")):
+        return
+    there = line.get_extra_info("server_addr")
+    if there and not ipaddress.ip_address(str(there[0]).split("%")[0]).is_global:
+        raise EngineError("blocked", "Private network addresses are not allowed.")
+
+
 def origin(url):
     u = urlsplit(url)
     return u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80)
@@ -119,6 +128,7 @@ class Fetcher:
                     headers["Cookie"] = "; ".join(bits)
             self.client.cookies.clear()
             async with self.client.stream(method, url, headers=headers, data=data) as r:
+                check_peer(r)
                 if home and origin(url) == home and jar is not None:
                     for c in r.headers.get_list("set-cookie"):
                         k, _, v = c.split(";")[0].partition("=")
