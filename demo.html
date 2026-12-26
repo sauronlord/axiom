@@ -1,1 +1,112 @@
-<!doctype html><title>demo</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whole page vs. the right piece</title>
+<style>
+:root { --paper:#f4f1ea; --ink:#1d2320; --dim:#6a716c; --line:#d5d0c4; --hit:#ffd84d; --card:#fffdf8; --go:#14532d; --bad:#a63a1e }
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 ui-sans-serif,system-ui,sans-serif }
+main { max-width:1240px; margin:0 auto; padding:32px 24px 48px }
+h1 { font:600 clamp(28px,4vw,44px)/1.1 ui-serif,Georgia,serif; margin:0 0 20px; letter-spacing:-.01em; text-wrap:balance }
+form { display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:end }
+label { font-size:13px; color:var(--dim); display:grid; gap:4px }
+input { font:inherit; color:var(--ink); padding:10px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); min-width:0 }
+button { font:inherit; cursor:pointer; border-radius:6px }
+form button { padding:10px 22px; border:0; background:var(--ink); color:var(--paper); font-weight:600 }
+:focus-visible { outline:3px solid var(--hit); outline-offset:2px }
+button:disabled { opacity:.55; cursor:wait }
+.try { margin:12px 0 28px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:14px; color:var(--dim) }
+.try button { border:1px solid var(--line); background:none; padding:4px 10px; color:var(--ink); font-size:14px }
+#state { min-height:24px; margin:0 0 12px } #state.bad { color:var(--bad) }
+#out[hidden] { display:none }
+.answer { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:18px 22px; margin-bottom:20px }
+.answer p { margin:0; font:500 22px/1.4 ui-serif,Georgia,serif; overflow-wrap:anywhere }
+.answer small { color:var(--dim) }
+mark { background:var(--hit); color:inherit; padding:0 2px }
+.cols { display:grid; grid-template-columns:1fr 1fr; gap:20px }
+.col { background:var(--card); border:1px solid var(--line); border-radius:8px; display:flex; flex-direction:column; min-width:0 }
+.col header { padding:16px 20px 12px; border-bottom:1px solid var(--line) }
+.col h2 { margin:0; font-size:14px; font-weight:600; color:var(--dim) }
+.n { font:600 38px/1.1 ui-serif,Georgia,serif; font-variant-numeric:tabular-nums }
+.n span { font:14px ui-sans-serif,system-ui,sans-serif; color:var(--dim) }
+.bar { height:8px; background:var(--line); border-radius:4px; margin-top:10px; overflow:hidden }
+.bar i { display:block; height:100%; min-width:3px; background:var(--ink) } .ours .bar i { background:var(--go) }
+pre { margin:0; padding:16px 20px; white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.55 ui-monospace,Menlo,monospace; height:380px; overflow:auto }
+.note { font-size:14px; color:var(--dim); margin-top:14px }
+@media (max-width:760px) { form,.cols { grid-template-columns:minmax(0,1fr) } pre { height:260px } }
+</style>
+</head>
+<body>
+<main>
+<h1>Give the agent the answer, not the whole page.</h1>
+<form id="f">
+  <label>Page <input id="url" type="url" required value="https://arxiv.org/pdf/1512.03385"></label>
+  <label>What the agent needs to know <input id="q" required value="ResNet-152 single-model top-5 error on ImageNet validation"></label>
+  <button id="go">Compare</button>
+</form>
+<div class="try" id="try">Try:</div>
+<p id="state" role="status"></p>
+<section id="out" hidden>
+  <div class="answer"><p id="ans"></p><small id="where"></small></div>
+  <div class="cols">
+    <div class="col"><header><h2>The whole page</h2><div class="n"><b id="fn"></b> <span>tokens</span></div><div class="bar"><i style="width:100%"></i></div></header><pre id="full" tabindex="0"></pre></div>
+    <div class="col ours"><header><h2>Our slice</h2><div class="n"><b id="sn"></b> <span id="save"></span></div><div class="bar"><i id="sb"></i></div></header><pre id="slice" tabindex="0"></pre></div>
+  </div>
+  <p class="note" id="note"></p>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id), num = n => n.toLocaleString("en-IN");
+const TRY = [
+  ["Two-column PDF", "https://arxiv.org/pdf/1512.03385", "ResNet-152 single-model top-5 error on ImageNet validation"],
+  ["200-row table", "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population", "population of Iceland"],
+  ["Price page", "https://developers.cloudflare.com/workers/platform/pricing/", "cost per additional million requests on the paid plan"],
+  ["Long spec", "https://www.rfc-editor.org/rfc/rfc6749.html", "maximum lifetime recommended for authorization code"],
+];
+for (const [name, url, q] of TRY) {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = name;
+  b.onclick = () => { $("url").value = url; $("q").value = q; $("f").requestSubmit(); };
+  $("try").append(b);
+}
+function highlight(box, text, part) {
+  box.textContent = "";
+  const at = part ? text.indexOf(part) : -1;
+  if (at < 0) return void (box.textContent = text);
+  const m = document.createElement("mark"); m.textContent = part;
+  box.append(text.slice(0, at), m, text.slice(at + part.length));
+}
+$("f").onsubmit = async e => {
+  e.preventDefault();
+  $("go").disabled = true; $("state").className = ""; $("state").textContent = "Reading the page…"; $("out").hidden = true;
+  try {
+    const r = await fetch("/demo/compare", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: $("url").value, query: $("q").value }) });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error.message);
+    const exact = d.slice.title.match(/^Exact match: ([^]*) \[([^]*)\]$/);
+    const line = exact ? exact[1] : d.slice.content.split("\n")[0];
+    $("ans").textContent = line;
+    $("where").textContent = [exact ? exact[2] : d.slice.title, d.date && "page dated " + d.date].filter(Boolean).join(", ");
+    $("fn").textContent = num(d.full_tokens); $("sn").textContent = num(d.slice_tokens);
+    $("save").textContent = `tokens, ${Math.max(0, 100 * (1 - d.slice_tokens / d.full_tokens)).toFixed(1)}% fewer`;
+    $("sb").style.width = 100 * d.slice_tokens / d.full_tokens + "%";
+    $("full").textContent = d.full; $("full").scrollTop = 0;
+    // Table rows are matched on letters and digits only; long sentences are shortened in titles.
+    const bare = t => t.replace(/[^\p{L}\p{N}]/gu, ""), start = line.replace(/\.\.\.$/, "");
+    let part = d.slice.kind === "table" ? d.slice.content.split("\n").find(l => bare(l) && bare(l).startsWith(bare(start))) : line;
+    if (part === line && start !== line) {
+      const at = d.slice.content.indexOf(start), rest = at < 0 ? "" : d.slice.content.slice(at + start.length);
+      part = start + rest.slice(0, (rest.search(/[.!?](\s|$)/) + 1) || 0);
+      $("ans").textContent = part;
+    }
+    highlight($("slice"), d.slice.content, part);
+    $("note").textContent = `The list of parts that the agent reads first costs another ${num(d.outline_tokens)} tokens. Token counts are estimates at 4 characters each.` +
+      (d.warnings.length ? " Warnings: " + d.warnings.map(w => w.detail).join(" ") : "");
+    $("state").textContent = ""; $("out").hidden = false;
+  } catch (err) { $("state").className = "bad"; $("state").textContent = "That didn't work: " + err.message; }
+  $("go").disabled = false;
+};
+</script>
+</body>
+</html>

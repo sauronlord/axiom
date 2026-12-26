@@ -144,7 +144,7 @@ class Fetcher:
             raise EngineError("internal", f"The page could not be fetched ({type(e).__name__}).")
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
-        page = await asyncio.to_thread(self.parse, final, ctype, body, enc)
+        page = await asyncio.to_thread(self.parse, final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
         if page.signals.get("thin") and status < 400 and (left := min(8, 17 - (time.monotonic() - began))) > 2:
             self.interim[key] = page  # used if the caller runs out of time first
             try:
@@ -187,10 +187,10 @@ class Fetcher:
         return page
 
     @staticmethod
-    def parse(url, ctype, body, enc):
+    def parse(url, ctype, body, enc, seconds=11):
         if body[:5] == b"%PDF-" or "pdf" in ctype:
             try:
-                return parse_pdf(body, url)
+                return parse_pdf(body, url, seconds)
             except EngineError:
                 raise
             except Exception:

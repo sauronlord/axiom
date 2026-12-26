@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from urllib.parse import urlsplit
 
-from .page import Slice, sentences, squash
+from .page import CAPTION, Slice, sentences, squash
 
 STOP = set("a an the of to in on for and or is are was were be been do does did how what which who when where why can could should "
            "would will i we you my our your it its this that these those with from by at as if there here has have had about into than then s t".split())
@@ -73,6 +73,12 @@ SOURCES = re.compile(r"\b(?:references|citations|notes|footnotes|bibliography|ex
 ASKS_NUMBER = re.compile(r"\b(?:how (?:many|much|long|far|old|big|fast|often)|when|date|limit|max\w*|min\w*|price|cost|fee|rate|number|size|population|default|percent\w*|score)\b", re.I)
 
 
+# Words that describe the question, not the subject.
+ASKING = set(words("definition define meaning mean explain describe tell find list exact exactly sentence answer say state statement according please give show whether"))
+NUM = re.compile(r"\d[\d,.]*")
+YEAR = re.compile(r"(?:1[5-9]|20)\d\d$")
+
+
 def units(s):
     """The smallest pieces worth quoting: rows of a table, or sentences."""
     if s.kind == "table":
@@ -90,8 +96,11 @@ def weigh(s):
 
 def score_units(page, query):
     """[(score, slice, unit number)] for every unit that shares a word with the query."""
-    q = words(query)
+    q = [w for w in words(query) if w not in ASKING] or words(query)
     qs, digits = set(q), bool(ASKS_NUMBER.search(query))
+    pairs = set(zip(q, q[1:]))
+    given = {x.strip(".,") for x in NUM.findall(query)}
+    by_year = any(YEAR.match(x) for x in given)
     rows, docs = [], []
     for s in page.slices:
         head, body = units(s)
@@ -101,33 +110,47 @@ def score_units(page, query):
                 continue  # the same row is offered from the table's own slice
             ws = words(u)
             if qs & set(ws):
-                rows.append((s, i, u, ws, title)); docs.append([(ws, 1), (title, .3)])
+                rows.append((s, i, u, ws, title)); docs.append([(ws, 1), (title, .5)])
     out = []
     for (s, i, u, ws, title), sc in zip(rows, bm25(q, docs)):
-        cover = (len(qs & set(ws)) + .5 * len(qs & set(title) - set(ws))) / len(qs)
+        cover = (len(qs & set(ws)) + .8 * len(qs & set(title) - set(ws))) / len(qs)
         sc *= (.3 + cover) * weigh(s)
-        if digits and re.search(r"\d", u):
-            sc *= 1.25
+        if pairs:
+            sc *= 1 + .5 * len(pairs & set(zip(ws, ws[1:]))) / len(pairs)
+        if digits:  # the answer is a number that the question did not already contain
+            new = {x.strip(".,") for x in NUM.findall(re.sub(r"\[\d+\]", "", u))} - given
+            sc *= 1.3 if any(not (by_year and YEAR.match(x)) for x in new) else .45
+        if u.startswith("[Image:") or CAPTION.match(u) and s.kind != "table":
+            sc *= .5  # captions repeat the question's words without answering it
+        if s.kind == "table":  # a row whose own label is in the question, like a country or a year
+            labels = [set(words(c)) for c in u.strip("| ").split(" | ")[:3]]
+            if any(c and c <= qs for c in labels):
+                sc *= 2
         if len(ws) < 3 and s.kind != "table" or u.startswith("- ↑"):
             sc *= .4
         out.append((sc, s, i))
     return sorted(out, key=lambda x: -x[0])
 
 
-def rank_slices(page, query, scored=None):
+def rank_all(page, query):
+    """Ranks whole slices and single units together, since each says something about the other."""
     q = words(query)
     qs = set(q) or {""}
     body = [words(s.content) for s in page.slices]
-    whole = bm25(q, [[(words(s.title), 3), (b, 1)] for s, b in zip(page.slices, body)])
+    whole = bm25(q, [[(words(s.title), 5), (b, 1)] for s, b in zip(page.slices, body)])
     whole = [sc * (.5 + len(qs & set(b + words(s.title))) / len(qs)) * weigh(s) * (.4 if len(b) < 4 else 1)
              for s, b, sc in zip(page.slices, body, whole)]
+    top = max(whole, default=0) or 1
+    whole = {s.slice_id: w / top for s, w in zip(page.slices, whole)}
+    # A sentence counts for more inside a section about the same subject.
+    scored = sorted(((sc * (.4 + .6 * whole[s.slice_id]), s, i) for sc, s, i in score_units(page, query)), key=lambda x: -x[0])
     best = {}
-    for sc, s, _ in score_units(page, query) if scored is None else scored:
+    for sc, s, _ in scored:
         best.setdefault(s.slice_id, sc)
-    top_w, top_b = max(whole, default=0) or 1, max(best.values(), default=0) or 1
+    top = max(best.values(), default=0) or 1
     # A long table with one perfect row should beat a paragraph that is vaguely on topic.
-    out = [(w / top_w + best.get(s.slice_id, 0) / top_b, s) for s, w in zip(page.slices, whole)]
-    return sorted(out, key=lambda x: -x[0])  # stable, so ties keep page order
+    out = [(whole[s.slice_id] + best.get(s.slice_id, 0) / top, s) for s in page.slices]
+    return sorted(out, key=lambda x: -x[0]), scored  # stable, so ties keep page order
 
 
 def cut(s, first, last=None, picks=None):
@@ -141,7 +164,7 @@ def cut(s, first, last=None, picks=None):
     return Slice(f"{s.slice_id}~{first}-{last}", s.kind, s.title, text)
 
 
-def passages(page, query, scored, most=3):
+def passages(page, query, scored, most=2):
     out, used = [], set()
     top = scored[0][0] if scored else 0
     for sc, s, i in scored:
@@ -160,17 +183,19 @@ def passages(page, query, scored, most=3):
             p, name = cut(s, a, b), body[i]
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
         if p.tokens < .8 * s.tokens:
-            name = name if len(name) <= 220 else name[:217] + "..."
-            p.title = f"Exact match: {name} [{s.title[:80]}]"
+            name = name if len(name) <= 170 else name[:167] + "..."
+            p.title = f"Exact match: {name} [{s.title[-60:]}]"
             out.append(p)
     return out
 
 
 def outline(page, query, most):
-    scored = score_units(page, query)
-    ranked = [s for _, s in rank_slices(page, query, scored)]
+    ranked, scored = rank_all(page, query)
+    order = [s for _, s in ranked]
+    for n, p in enumerate(passages(page, query, scored)):
+        order.insert(2 * n, p)  # quote, best section, second quote, next section
     return [{"slice_id": s.slice_id, "kind": s.kind, "title": s.title, "tokens": s.tokens}
-            for s in (passages(page, query, scored) + ranked)[:most]]
+            for s in order[:most]]
 
 
 def get_slice(page, slice_id):
@@ -190,7 +215,7 @@ def get_slice(page, slice_id):
 
 def best_sentence(page, query):
     """The line shown as the reason for a search result."""
-    for _, s, i in score_units(page, query)[:20]:
+    for _, s, i in rank_all(page, query)[1][:20]:
         u = units(s)[1][i]
         if s.kind != "table" and 20 <= len(u) <= 400:
             return u

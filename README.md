@@ -4,7 +4,7 @@ Hands an AI agent the right piece of the right page. Built for Hack the Flame 2.
 
 It focuses on three blockers:
 
-1. **The whole page comes back.** Pages are cut into sections, tables and charts. `/inspect` lists the best matches first and `/open` returns one.
+1. **The whole page comes back.** Pages are cut into sections, tables and charts. `/inspect` puts the exact sentence or table row first, then whole sections. `/open` returns one, word for word. IDs like `s3-limits~4-6` point at lines inside a slice, so they work without the question.
 3. **Pages can give orders.** Hidden text and sentences that order an AI around are removed and reported as `injection`. Quoted examples in articles stay.
 5. **Old pages win.** `/find` reads each candidate's date and "superseded by" notice, follows it to the current page, and ranks that first.
 
@@ -19,6 +19,10 @@ python3 server.py --port 8787
 `server.py` switches to `.venv` by itself. General web search uses Tavily, then Wikipedia if Tavily is unavailable.
 Put `TAVILY_API_KEY=...` in `.env` (never committed) to lift Tavily's low no-key limit.
 
+## See it
+
+Start the server, then open http://127.0.0.1:8787/demo to compare a whole page with the one piece an agent gets.
+
 ## Test
 
 ```bash
@@ -26,6 +30,8 @@ Put `TAVILY_API_KEY=...` in `.env` (never committed) to lift Tavily's low no-key
 .venv/bin/python bench/measure.py 8787          # real pages; server must be running
 .venv/bin/python bench/measure.py 8787 holdout  # pages never used for tuning
 ```
+
+Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, and `bench/probe.py holdout` for pages written after tuning.
 
 ## Practice run
 
@@ -46,5 +52,7 @@ Put `TAVILY_API_KEY=...` in `.env` (never committed) to lift Tavily's low no-key
 ## Known limits
 
 - Pages that need a browser are opened in headless Chromium only when a plain fetch finds almost nothing. That adds a few seconds.
+- PDF tables with multi-row headers can lose the header. Scanned PDFs are reported, not read.
+- The best match is not always first, so agents should look at the top three.
 - Orders are spotted by wording patterns, mostly in English, so new phrasings can get through. Agents should still treat page text as data.
 - Token counts are estimates (4 characters per token).

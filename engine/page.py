@@ -3,8 +3,8 @@ import datetime as dt
 import io
 import json
 import logging
+import os
 import re
-import time
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -277,6 +277,10 @@ class Builder:
         # Quoted passages are fenced with \x02..\x03 while walking.
         parts = re.split("(\x02.*?\x03)", raw, flags=re.S)
         text = "".join(self.safe(p.strip("\x02\x03"), p.startswith("\x02")) for p in parts)
+        lines = [x.strip() for x in text.split("\n") if x.strip()]
+        long = [x for x in lines if 45 <= len(x) <= 80]
+        if len(lines) > 5 and len(long) >= .6 * len(lines) and sum(len(re.findall(r"[a-z]{2,}", x)) >= 5 and not re.search(r"[{};=<>|]", x) for x in long) >= .8 * len(long):
+            text = "\n".join(unwrap(text))  # old plain-text documents break every line at a fixed width
         paras = [q for p in text.split("\n") if (q := re.sub(r"[ \t\r\f\v]+", " ", p).strip())]
         if paras:
             chunks, cur, size = [], [], 0
@@ -466,7 +470,7 @@ def parse_text(text, url, title=""):
 
 # ---------- sentences ----------
 ABBR = re.compile(r"(?:^|[\s(\[\"“])(?:[A-Za-z]|v|vs|no|nos|fig|figs|eq|sec|art|ch|pp?|vol|ed|al|inc|ltd|co|corp|jr|sr|st|dr|mr|mrs|ms|prof|cir|ct|supp|e\.g|i\.e|etc|approx|dept|est|"
-                  r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|(?:[A-Za-z]\.)+[A-Za-z])\.$", re.I)
+                  r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|(?:table|figure|section|chapter|step|rule) \d+|(?:[A-Za-z]\.)+[A-Za-z])\.$", re.I)
 STOPS = re.compile(r"[.!?][\"”’)\]]*(?:\[\d+\])*\s+(?=[\"“‘(\[]*[A-Z0-9])")
 
 
@@ -540,7 +544,11 @@ def pdf_tables(layout):
             if len(r) >= 2 and all(len(c[2]) < 60 for c in r) and not CAPTION.match(region[i]):
                 run.append(i)
                 continue
-            if len(run) >= 3 and sum(any(NUMBER.search(c[2]) for c in rows[k][1:]) for k in run) >= .6 * len(run):
+            if run and len(r) == 1 and len(r[0][2]) < 40 and i + 1 < len(rows) and len(rows[i + 1]) >= 2 and not CAPTION.match(region[i]):
+                run.append(i)  # a group label in the middle of a table
+                continue
+            captioned = run and any(0 <= k < len(region) and CAPTION.match(region[k]) for k in (run[0] - 1, i))
+            if len(run) >= (2 if captioned else 3) and sum(any(NUMBER.search(c[2]) for c in rows[k][1:]) for k in run) >= (.5 if captioned else .6) * len(run):
                 n = max(len(rows[k]) for k in run)
                 full = [rows[k] for k in run if len(rows[k]) == n]
                 mid = [sum((r[c][0] + r[c][1]) / 2 for r in full) / len(full) for c in range(n)]
@@ -552,6 +560,13 @@ def pdf_tables(layout):
                         c = 0 if j == 0 and a < mid[min(1, n - 1)] - 8 and hi > 0 and lo == 0 else min(range(lo, hi), key=lambda c: abs(mid[c] - (a + b) / 2))
                         row[c], last = v.replace("|", "\\|"), c
                     grid.append(row)
+                # A wide gap inside a label is not a column: fold mostly blank, unnamed columns to the left.
+                for c in range(n - 1, 0, -1):
+                    if not grid[0][c] and sum(bool(g[c]) for g in grid) <= .4 * len(grid):
+                        for g in grid:
+                            g[c - 1] = squash(f"{g[c - 1]} {g[c]}")
+                            del g[c]
+                        n -= 1
                 near = [region[k] for k in (run[0] - 1, i, run[0] - 2, i + 1) if 0 <= k < len(region) and CAPTION.match(region[k])]
                 md = "\n".join("| " + " | ".join(r) + " |" for r in grid)
                 head, _, rest = md.partition("\n")
@@ -578,27 +593,53 @@ def pdf_page(pages, url, title):
     return page
 
 
-def parse_pdf(data, url):
+def read_pages(data, first, last):
+    """Plain text keeps reading order; layout text keeps table columns. Runs in a worker for long files."""
     from pypdf import PdfReader
-    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    logging.disable(logging.CRITICAL)
+    pages = PdfReader(io.BytesIO(data)).pages
+    out = []
+    for i in range(first, last):
+        got = ["", ""]
+        try:
+            got[0] = pages[i].extract_text()
+            # Layout reading is slow, so use it only where rows of numbers suggest a table.
+            if sum(len(re.findall(r"(?<!\S)[$€£]?-?\d[\d,.]*%?(?!\S)", x)) >= 2 for x in got[0].split("\n")) >= (1 if re.search(r"(?m)^\s*(?:Table|TABLE)\s+\d", got[0]) else 2):
+                got[1] = pages[i].extract_text(extraction_mode="layout")
+        except Exception:
+            pass
+        out.append(tuple(got))
+    return out
+
+
+POOL = None
+
+
+def read_long(data, n, seconds):
+    """Shares a long PDF between processes. Returns what was read in time, in page order."""
+    global POOL
+    from concurrent.futures import ProcessPoolExecutor, wait
+    if POOL is None:
+        POOL = ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 4) // 2)))
+    jobs = [POOL.submit(read_pages, data, a, min(n, a + 16)) for a in range(0, n, 16)]
+    done, late = wait(jobs, timeout=seconds)
+    for j in late:
+        j.cancel()
+    return [p for k, j in enumerate(jobs) for p in (j.result() if j in done and not j.exception() else [("", "")] * (min(n, k * 16 + 16) - k * 16))]
+
+
+def parse_pdf(data, url, seconds=11):
+    from pypdf import PdfReader
+    logging.getLogger("pypdf").setLevel(logging.CRITICAL)
     r = PdfReader(io.BytesIO(data))
-    pages, end, late = [], time.monotonic() + 12, 0
-    for p in r.pages:
-        if time.monotonic() > end:
-            late += 1
-            continue
-        got = []
-        for kw in ({}, {"extraction_mode": "layout"}):
-            try:
-                got.append(p.extract_text(**kw))
-            except Exception:
-                got.append("")
-        pages.append(tuple(got))
+    n = len(r.pages)
+    pages = read_pages(data, 0, n) if n <= 40 else read_long(data, n, seconds)
     page = pdf_page(pages, url, squash(clean(str((r.metadata or {}).get("/Title") or ""))) or url.rsplit("/", 1)[-1])
-    if late:
-        page.warn("partial", f"This PDF is long. The last {late} of {len(r.pages)} pages were not read.")
+    missed = sum(not p.strip() for p, _ in pages)
     if len(squash(page.raw)) < 20:
         page.warn("partial", "This PDF has no readable text. It may be a scan.")
+    elif missed > max(3, n * .1):
+        page.warn("partial", f"{missed} of {n} pages could not be read in time or hold no text.")
     page.date = find_date(BeautifulSoup("", "lxml"), squash(page.raw)[:20000])
     if not page.date and (m := re.search(r"D:(\d{4})(\d\d)(\d\d)", str((r.metadata or {}).get("/ModDate") or ""))):
         page.date = parse_date("-".join(m.groups()))

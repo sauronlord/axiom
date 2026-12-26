@@ -83,3 +83,83 @@ def test_pdf_headings_name_their_slices_and_powers_survive():
 @pytest.mark.parametrize("q", ["", "???", "zzzz"])
 def test_odd_queries_still_return_an_outline(q):
     assert outline(page(big_table()), q, 40)
+
+
+def test_answer_beats_a_caption_that_only_repeats_the_question():
+    p = page(f"<h2>Growth</h2><p>{FILL}</p><img alt='World population figures, 1950-2017' src=x><p>World population figures, 1950-2017</p>"
+             f"<p>{FILL} World population reached 2.5 billion in 1950. {FILL}</p>")
+    assert "2.5 billion" in outline(p, "world population in 1950", 40)[0]["title"]
+
+
+def test_words_about_the_question_do_not_steer_the_match():
+    p = page(f"<h2>Access</h2><p>{FILL} Traditional definitions of a term vary by context. {FILL} Least privilege means giving only needed access. {FILL}</p>")
+    assert "Least privilege means" in outline(p, "definition of least privilege", 40)[0]["title"]
+
+
+def test_pdf_label_split_by_a_wide_gap_does_not_add_a_column():
+    lay = """
+     method                          top-1 err.    top-5 err.
+     VGG [41]       (v5)               24.4          7.1
+     PReLU-net [13]                    21.59         5.71
+     ResNet-101                        19.87         4.60
+     ResNet-152                        19.38         4.49
+"""
+    t = next(s for s in pdf_page([("x", lay)], "https://x.org/a.pdf", "P").slices if s.kind == "table")
+    assert "| method | top-1 err. | top-5 err. |" in t.content and "| ResNet-152 | 19.38 | 4.49 |" in t.content and "| VGG [41] (v5) | 24.4 | 7.1 |" in t.content
+
+
+def test_numbered_captions_stay_in_one_piece():
+    assert sentences("Table 4. Error rates on validation. We then test.") == ["Table 4. Error rates on validation.", "We then test."]
+
+
+def test_pdf_table_keeps_its_header_across_a_group_label():
+    lay = """
+     System                  Dev F1     Test F1
+             Top Systems
+     Human                    91.2        91.2
+     nlnet                    88.5        93.0
+     Large model              93.1        94.2
+"""
+    t = next(s for s in pdf_page([("x", lay)], "https://x.org/a.pdf", "P").slices if s.kind == "table")
+    assert t.content.startswith("| System | Dev F1 | Test F1 |") and "| nlnet | 88.5 | 93.0 |" in t.content
+
+
+def test_two_row_pdf_table_counts_when_it_has_a_caption():
+    lay = """
+     Table 2: Number of parameters (in millions).
+     Network                    A       B       C
+     Number of parameters      133     134     144
+"""
+    t = next(s for s in pdf_page([("x", lay)], "https://x.org/a.pdf", "P").slices if s.kind == "table")
+    assert "| Number of parameters | 133 | 134 | 144 |" in t.content and "Table 2" in t.title
+
+
+def test_best_whole_section_stays_near_the_top():
+    p = page("".join(f"<h2>Upload limit {i}</h2><p>{FILL} The upload limit was discussed in group {i}. {FILL}</p>" for i in range(8)))
+    o = outline(p, "upload limit", 40)
+    assert "~" in o[0]["slice_id"] and "~" not in o[1]["slice_id"]
+    assert sum("~" in x["slice_id"] for x in o) <= 2 and all(len(x["title"]) < 260 for x in o)
+
+
+def test_sentence_counts_more_inside_the_section_about_the_subject():
+    pad = "It is worth reading the notes on this in full before a change. " * 8
+    p = page(f"<h2>Settings</h2><dl><dt>shared_buffers</dt><dd>Sets how much memory is used. The default is 128 megabytes. {pad}</dd>"
+             f"<dt>work_mem</dt><dd>Unlike shared_buffers, the default value is 4 megabytes here. {pad}</dd></dl>")
+    assert "128 megabytes" in "".join(get_slice(p, x["slice_id"]).content for x in outline(p, "default value of shared_buffers", 40)[:3])
+
+
+def test_hard_wrapped_text_is_quoted_as_whole_sentences_but_code_keeps_its_lines():
+    txt = "\n".join(["   The code MUST expire shortly after it is issued to mitigate the", "   risk of leaks.  A maximum authorization code lifetime of 10",
+                     "   minutes is RECOMMENDED.  The client MUST NOT use the code more", "   than once.  If it is used more than once, the server MUST deny the",
+                     "   request and SHOULD revoke all tokens that were issued before it", "   on the basis of that code, as described in the later sections of", "   this same document and its errata."])
+    p = page(f"<h2>Codes</h2><pre>{txt}</pre>")
+    assert "A maximum authorization code lifetime of 10 minutes is RECOMMENDED." in p.slices[0].content
+    code = "def handler(event):\n    value = compute(event['x'], 3)\n    if value:\n        return {'ok': value}\n    raise KeyError(event)\n    done = finish(value, True)"
+    assert "value = compute(event['x'], 3)\n" in page(f"<h2>Code</h2><pre>{code}</pre>").slices[0].content
+
+
+def test_row_named_in_the_question_wins():
+    rows = "".join(f"<tr><td>{y}</td><td>{y - 1900},{y % 7}00</td></tr>" for y in range(1900, 2000, 10))
+    p = page(f"<h2>World population</h2><p>World population figures, 1950 to 2017. {FILL}</p><h2>Past population</h2>"
+             f"<table><tr><th>Year</th><th>World</th></tr>{rows}</table>")
+    assert "| 1950 | 50," in first(p, "world population in 1950").content

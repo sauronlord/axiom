@@ -127,6 +127,6 @@ def test_ordinary_money_words_do_not_lower_trust():
 
 
 def test_names_with_underscores_match_whole():
-    from engine.rank import rank_slices
+    from engine.rank import rank_all
     p = page("<h2>A</h2><p>shared memory and buffers, shared buffers often, buffers shared.</p><h2>B</h2><p>Set shared_buffers to a quarter of memory for most servers.</p>")
-    assert rank_slices(p, "shared_buffers")[0][1].title == "B"
+    assert rank_all(p, "shared_buffers")[0][0][1].title == "B"
