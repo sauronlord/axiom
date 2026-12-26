@@ -30,7 +30,7 @@ class Browser:
                 from playwright.async_api import async_playwright
                 if not self.pw:
                     self.pw = await async_playwright().start()
-                self.chrome = await self.pw.chromium.launch()
+                self.chrome = await self.pw.chromium.launch(chromium_sandbox=True)  # these pages are untrusted
         return self.chrome
 
     async def close(self):
