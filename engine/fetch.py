@@ -1,0 +1,178 @@
+"""Fetches pages safely: public addresses only, sizes capped, sign-ins kept to their own host."""
+import asyncio
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import socket
+import time
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from bs4 import BeautifulSoup
+
+from .page import Page, parse_html, parse_pdf, parse_text
+
+MAX_BYTES = 40_000_000
+TTL = 300
+AGENT = "Mozilla/5.0 (compatible; agent-search/1)"
+
+
+class EngineError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+async def check_url(url):
+    try:
+        u = urlsplit(url)
+        host, port = u.hostname, u.port
+    except ValueError:
+        raise EngineError("unsupported", "That is not a valid URL.")
+    if u.scheme not in ("http", "https") or not host:
+        raise EngineError("unsupported", "Only http and https URLs are supported.")
+    if os.environ.get("ENGINE_ALLOW_PRIVATE") == "1":
+        return
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        raise EngineError("not_found", "That host does not exist.")
+    if any(not ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos):
+        raise EngineError("blocked", "Private network addresses are not allowed.")
+
+
+def origin(url):
+    u = urlsplit(url)
+    return u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80)
+
+
+class Fetcher:
+    def __init__(self):
+        self.cache, self.jars, self.locks = {}, {}, {}
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), headers={
+            "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,application/pdf,text/markdown,*/*;q=0.5",
+            "Accept-Language": "en"}, limits=httpx.Limits(max_connections=60))
+
+    async def close(self):
+        await self.client.aclose()
+
+    async def raw(self, url, account=None, method="GET", data=None, jar=None):
+        """Follows redirects by hand so every hop is checked and cookies stay on their origin."""
+        home = origin(account["login_url"] or url) if account else None
+        for _ in range(8):
+            await check_url(url)
+            headers = {}
+            if home and origin(url) == home:
+                bits = [account["cookie"]] if account["cookie"] else []
+                bits += [f"{k}={v}" for k, v in (jar or {}).items()]
+                if bits:
+                    headers["Cookie"] = "; ".join(bits)
+            self.client.cookies.clear()
+            async with self.client.stream(method, url, headers=headers, data=data) as r:
+                if home and origin(url) == home and jar is not None:
+                    for c in r.headers.get_list("set-cookie"):
+                        k, _, v = c.split(";")[0].partition("=")
+                        jar[k.strip()] = v.strip()
+                if r.is_redirect and r.headers.get("location"):
+                    url = urljoin(url, r.headers["location"])
+                    if r.status_code in (301, 302, 303):
+                        method, data = "GET", None
+                    elif data is not None and origin(url) != home:
+                        raise EngineError("blocked", "The sign-in form redirected to another site.")
+                    continue
+                body = bytearray()
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        break
+                return url, r.status_code, r.headers.get("content-type", "").lower(), bytes(body), r.charset_encoding
+        raise EngineError("blocked", "The page redirected too many times.")
+
+    async def sign_in(self, account):
+        key = self.key("", account)
+        async with self.locks.setdefault(key, asyncio.Lock()):
+            if key in self.jars:
+                return self.jars[key]
+            jar, login = {}, account["login_url"]
+            if login and account["username"]:
+                url, _, _, body, enc = await self.raw(login, account, jar=jar)
+                soup = BeautifulSoup(body, "lxml", from_encoding=enc)
+                pw = soup.find("input", type="password")
+                form = pw and pw.find_parent("form")
+                if form and origin(url) == origin(login):
+                    data = {i["name"]: i.get("value", "") for i in form.find_all("input", attrs={"name": True})
+                            if i.get("type") not in ("submit", "button", "checkbox", "radio")}
+                    user = next((i for i in form.find_all("input", attrs={"name": True})
+                                 if i.get("type", "text") in ("text", "email", "tel")), None)
+                    if user:
+                        data[user["name"]] = account["username"]
+                    if pw.get("name"):
+                        data[pw["name"]] = account["password"]
+                    target = urljoin(url, form.get("action") or url)
+                    if origin(target) == origin(login):
+                        if (form.get("method") or "get").lower() == "post":
+                            await self.raw(target, account, "POST", data, jar)
+            self.jars[key] = jar
+            return jar
+
+    @staticmethod
+    def key(url, account):
+        # Hashed so that no sign-in detail is kept as a readable cache key.
+        return url, hashlib.sha256(json.dumps(account, sort_keys=True).encode()).hexdigest() if account else ""
+
+    async def page(self, url, account=None) -> Page:
+        url = url.split("#")[0]
+        key = self.key(url, account)
+        hit = self.cache.get(key)
+        if hit and time.monotonic() - hit[0] < TTL:
+            return hit[1]
+        try:
+            jar = None
+            if account and origin(url) == origin(account["login_url"] or url):
+                jar = await self.sign_in(account)
+            final, status, ctype, body, enc = await self.raw(url, account, jar=jar)
+        except httpx.TimeoutException:
+            raise EngineError("internal", "The page took too long to answer.")
+        except httpx.HTTPError as e:
+            raise EngineError("internal", f"The page could not be fetched ({type(e).__name__}).")
+        if status in (404, 410):
+            raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
+        page = await asyncio.to_thread(self.parse, final, ctype, body, enc)
+        if status in (401, 407):
+            page.warn("login_required", f"The site asked for a sign-in (HTTP {status}).")
+        elif status >= 400:
+            if len(page.text) < 1500:
+                raise EngineError("blocked" if status in (403, 429, 451) else "internal", f"The site refused the request (HTTP {status}).")
+            page.warn("other", f"The site answered with HTTP {status}.")
+        if len(body) > MAX_BYTES:
+            page.warn("partial", "The page is very large, so only the first part was read.")
+        if status < 400:
+            if len(self.cache) > 400:
+                self.cache.pop(next(iter(self.cache)))
+            self.cache[key] = (time.monotonic(), page)
+        return page
+
+    @staticmethod
+    def parse(url, ctype, body, enc):
+        if body[:5] == b"%PDF-" or "pdf" in ctype:
+            try:
+                return parse_pdf(body, url)
+            except EngineError:
+                raise
+            except Exception:
+                raise EngineError("unsupported", "This PDF could not be read.")
+        if "html" in ctype or "xml" in ctype and "svg" not in ctype or re.match(rb"\s*<(?:!doctype html|html)", body[:200], re.I):
+            return parse_html(body.decode(enc, "replace") if enc and _known(enc) else body, url)
+        if ctype.startswith(("text/", "application/json")) or not ctype:
+            return parse_text(body.decode("utf-8", "replace"), url)
+        raise EngineError("unsupported", f"This kind of file is not supported ({ctype.split(';')[0][:60]}).")
+
+
+def _known(enc):
+    try:
+        "".encode(enc)
+        return True
+    except LookupError:
+        return False

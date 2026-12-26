@@ -1,0 +1,172 @@
+"""HTTP engine for agents: /find, /inspect and /open (contract agent-search/1)."""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VENV = os.path.join(HERE, ".venv", "bin", "python")
+if __name__ == "__main__" and os.path.exists(VENV) and os.path.realpath(sys.prefix) != os.path.realpath(os.path.join(HERE, ".venv")):
+    os.execv(VENV, [VENV, *sys.argv])  # so plain `python3 server.py` finds its packages
+
+import argparse
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from engine.fetch import EngineError, Fetcher
+from engine.rank import rank_slices
+from engine.search import find
+
+CONTRACT = "agent-search/1"
+STATUS = {"unsupported": 400, "blocked": 403, "not_found": 404, "internal": 502}
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+
+class Account(Strict):
+    username: str = ""
+    password: str = Field("", repr=False)
+    login_url: str = ""
+    cookie: str = Field("", repr=False)
+
+
+class Freshness(Strict):
+    max_age_days: int = Field(gt=0, le=100_000)
+
+
+class Source(Strict):
+    search_url: str
+
+
+class Call(Strict):
+    contract: str
+    account: Optional[Account] = None
+
+
+class Find(Call):
+    query: str
+    role: Optional[str] = None
+    freshness: Optional[Freshness] = None
+    source: Optional[Source] = None
+
+
+class Inspect(Call):
+    url: str
+    query: str
+
+
+class Open(Call):
+    url: str
+    slice_id: str
+
+
+@asynccontextmanager
+async def life(app):
+    app.state.fetcher = Fetcher()
+    yield
+    await app.state.fetcher.close()
+
+
+app = FastAPI(title="Agent search engine", lifespan=life)
+
+
+def fail(code, message):
+    return JSONResponse({"error": {"code": code, "message": message}}, STATUS[code])
+
+
+@app.exception_handler(EngineError)
+async def engine_error(_, e):
+    return fail(e.code, e.message)
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_request(_, e):
+    # Field names only: the values may hold a password.
+    where = ", ".join(".".join(map(str, x["loc"][1:])) for x in e.errors()[:5])
+    return fail("unsupported", f"The request does not match {CONTRACT}. Check: {where or 'body'}.")
+
+
+@app.exception_handler(Exception)
+async def crash(_, e):
+    logging.getLogger("engine").error("unexpected %s", type(e).__name__)
+    return fail("internal", "The engine hit an unexpected problem.")
+
+
+def check(call):
+    if call.contract != CONTRACT:
+        raise EngineError("unsupported", f"Only contract {CONTRACT} is supported.")
+    return call.account.model_dump() if call.account else None
+
+
+async def within(seconds, job):
+    try:
+        return await asyncio.wait_for(job, seconds)
+    except asyncio.TimeoutError:
+        raise EngineError("internal", "The request took too long.")
+
+
+def size(x):
+    return len(json.dumps(x, ensure_ascii=False).encode())
+
+
+@app.post("/find")
+async def do_find(r: Find, req: Request):
+    account = check(r)
+    results = await within(19, find(req.app.state.fetcher, r.query, r.role, r.freshness and r.freshness.max_age_days,
+                                    r.source and r.source.search_url, account))
+    return {"results": results}
+
+
+@app.post("/inspect")
+async def do_inspect(r: Inspect, req: Request):
+    page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
+    outline = []
+    for _, s in rank_slices(page, r.query)[:200]:  # best match first
+        outline.append({"slice_id": s.slice_id, "kind": s.kind, "title": s.title, "tokens": s.tokens})
+    warnings = list(page.warnings)
+    while size([outline, warnings]) > 60_000:
+        outline.pop()
+    if len(outline) < len(page.slices):
+        note = {"code": "partial", "detail": f"Showing the {len(outline)} best matches of {len(page.slices)} parts. Ask with another query to see others."}
+        warnings.append(note)
+    return {"outline": outline, "warnings": warnings}
+
+
+@app.post("/open")
+async def do_open(r: Open, req: Request):
+    page = await within(55, req.app.state.fetcher.page(r.url, check(r)))
+    s = next((s for s in page.slices if s.slice_id == r.slice_id), None)
+    if not s:
+        raise EngineError("not_found", "No such slice. Call /inspect again for current slice IDs.")
+    content, warnings = s.content, list(page.warnings)
+    if len(content.encode()) > 200_000:
+        content = content.encode()[:200_000].decode("utf-8", "ignore")
+        warnings.append({"code": "partial", "detail": "This part is very large, so its end was cut off."})
+    while size(content) > 250_000:
+        content = content[:len(content) * 9 // 10]
+    return {"slice_id": s.slice_id, "kind": s.kind, "content": content, "date": page.date, "warnings": warnings}
+
+
+def load_env():
+    path = os.path.join(HERE, ".env")
+    if os.path.exists(path):
+        for line in open(path):
+            k, eq, v = line.strip().partition("=")
+            if eq and not k.startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+
+
+if __name__ == "__main__":
+    import uvicorn
+    a = argparse.ArgumentParser()
+    a.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8787))
+    load_env()
+    uvicorn.run(app, host="127.0.0.1", port=a.parse_args().port, log_level="warning")

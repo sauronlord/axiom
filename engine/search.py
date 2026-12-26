@@ -1,0 +1,244 @@
+"""find: gathers candidate pages, reads them, then ranks them on what they say."""
+import asyncio
+import datetime as dt
+import json
+import logging
+import os
+import re
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+
+import httpx
+from bs4 import BeautifulSoup
+
+from .page import DATE, parse_date, squash
+from .rank import best_sentence, bm25, role_words, trust, words
+from .safety import scrub
+
+log = logging.getLogger("engine")
+READ_SECONDS = 9
+CANDIDATES = 14
+
+
+# ---------- general web search. Each provider returns [{url, title, snippet}] ----------
+async def tavily(client, query, days):
+    """Works without a key at a low rate; TAVILY_API_KEY raises the limit."""
+    key = os.environ.get("TAVILY_API_KEY")
+    head = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
+    body = {"query": query[:390], "max_results": 10}
+    if days:
+        body["start_date"] = str(dt.date.today() - dt.timedelta(days=days))
+    r = await client.post("https://api.tavily.com/search", json=body, headers=head, timeout=7)
+    r.raise_for_status()
+    return [{"url": x["url"], "title": x.get("title") or "", "snippet": x.get("content") or ""} for x in r.json().get("results", [])]
+
+
+async def wikipedia(client, query, days):
+    r = await client.get("https://en.wikipedia.org/w/api.php", timeout=6, params={
+        "action": "query", "list": "search", "srsearch": query[:290], "format": "json", "srlimit": 8})
+    r.raise_for_status()
+    return [{"url": "https://en.wikipedia.org/wiki/" + x["title"].replace(" ", "_"), "title": x["title"],
+             "snippet": BeautifulSoup(x.get("snippet", ""), "lxml").get_text()} for x in r.json()["query"]["search"]]
+
+
+PROVIDERS = [tavily, wikipedia]  # tried in order until one answers
+
+
+async def web_search(client, query, days):
+    for p in PROVIDERS:
+        try:
+            if hits := await p(client, query, days):
+                return hits
+        except Exception as e:
+            log.warning("search provider %s failed: %s", getattr(p, "__name__", "?"), type(e).__name__)
+    return []
+
+
+# ---------- a site's own search ----------
+def fill(search_url, q):
+    if re.search(r"\{\w+\}|%7B\w+%7D", search_url):
+        from urllib.parse import quote
+        return re.sub(r"\{\w+\}|%7B\w+%7D", quote(q), search_url)
+    u = urlsplit(search_url)
+    pairs = parse_qsl(u.query, keep_blank_values=True)
+    name = next((k for k, v in pairs if not v), None) or next((k for k, _ in pairs if k in ("q", "query", "s", "search", "term")), "q")
+    pairs = [(k, v) for k, v in pairs if k != name] + [(name, q)]
+    return urlunsplit((u.scheme, u.netloc, u.path, urlencode(pairs), ""))
+
+
+def read_hits(body, ctype, url):
+    if "json" in ctype or body[:1] in (b"{", b"["):
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return []
+        out = []
+
+        def visit(n):
+            if isinstance(n, dict):
+                link = next((n[k] for k in ("url", "link", "href", "path", "permalink") if isinstance(n.get(k), str)), None)
+                if link:
+                    text = lambda *ks: next((n[k] for k in ks if isinstance(n.get(k), str)), "")
+                    out.append({"url": urljoin(url, link), "title": text("title", "name", "heading"),
+                                "snippet": text("snippet", "description", "summary", "excerpt", "content", "text"),
+                                "date": parse_date(text("date", "updated", "modified", "published", "published_date"))})
+                else:
+                    for v in n.values():
+                        visit(v)
+            elif isinstance(n, list):
+                for v in n:
+                    visit(v)
+        visit(data)
+        return out
+    soup = BeautifulSoup(body, "lxml")
+    for t in soup(["nav", "footer", "header", "script", "style"]):
+        t.decompose()
+    out = []
+    for a in soup.find_all("a", href=True):
+        u = urljoin(url, a["href"])
+        if u.startswith("http") and not a["href"].startswith("#") and urlsplit(u).path != urlsplit(url).path:
+            box = a.find_parent(["li", "article", "tr", "p", "div"])
+            out.append({"url": u.split("#")[0], "title": squash(a.get_text(" ")), "snippet": squash(box.get_text(" "))[:500] if box else ""})
+    return out
+
+
+async def site_search(fetcher, search_url, query, account):
+    async def one(q):
+        try:
+            url, status, ctype, body, _ = await fetcher.raw(fill(search_url, q), account)
+            return read_hits(body, ctype, url) if status < 400 else []
+        except Exception as e:
+            log.warning("site search failed: %s", type(e).__name__)
+            return []
+    hits = await one(query)
+    if len(hits) < 4:  # many site searches need every word to match, so try fewer
+        keys = sorted(dict.fromkeys(w for w in re.findall(r"[\w'\-]+", query) if len(w) > 3 and words(w)), key=len, reverse=True)[:5]
+        for more in await asyncio.gather(*(one(k) for k in keys)):
+            hits += more
+    if len(hits) < 3:
+        u = urlsplit(search_url)
+        try:
+            home = await fetcher.page(f"{u.scheme}://{u.netloc}/", account)
+            hits += [{"url": l, "title": t, "snippet": ""} for l, t in home.links if urlsplit(l).netloc == u.netloc and urlsplit(l).path != u.path]
+        except Exception:
+            pass
+    return hits
+
+
+# ---------- ranking ----------
+def canon(url):
+    u = urlsplit(url)
+    q = [(k, v) for k, v in parse_qsl(u.query) if not k.startswith("utm_") and k not in ("ref", "gclid", "fbclid")]
+    return (u.hostname or "").removeprefix("www."), u.port, u.path.rstrip("/") or "/", urlencode(sorted(q))
+
+
+def dedupe(hits):
+    seen, out = set(), []
+    for h in hits:
+        if h["url"].startswith(("http://", "https://")) and (k := canon(h["url"])) not in seen:
+            seen.add(k); out.append(h)
+    return out
+
+
+def family(title):
+    """Titles that differ only by year or version belong together."""
+    if not re.search(r"\b(?:19|20)\d\d\b|\bv(?:ersion)? ?\d", title, re.I):
+        return None
+    t = re.sub(r"\b(?:19|20)\d\d(?:[-/]\d\d(?:\d\d)?)?\b|\bv(?:ersion)? ?\d[\d.]*", " ", title.lower())
+    t = " ".join(words(t))
+    return t if len(t) > 8 else None
+
+
+async def read_all(fetcher, hits, account, seconds):
+    async def one(h):
+        h["page"] = await fetcher.page(h["url"], account)
+    tasks = {asyncio.create_task(one(h)): h for h in hits}
+    if not tasks:
+        return
+    done, late = await asyncio.wait(tasks, timeout=seconds)
+    for t in late:
+        t.cancel()
+    await asyncio.gather(*late, return_exceptions=True)
+    for t in done:
+        if e := t.exception():
+            tasks[t]["error"] = getattr(e, "code", "internal")
+
+
+async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None):
+    if search_url:
+        hits = await site_search(fetcher, search_url, query, account)
+        if role:
+            hits += await site_search(fetcher, search_url, f"{query} {role}", account)
+    else:
+        asks = [web_search(fetcher.client, query, max_age_days)]
+        if role:
+            asks.append(web_search(fetcher.client, f"{query} for {role}", max_age_days))
+        lists = await asyncio.gather(*asks)
+        hits = [h for pair in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in pair if h]
+    hits = dedupe(hits)[:CANDIDATES]
+    await read_all(fetcher, hits, account, READ_SECONDS)
+
+    # A replaced page points at the current one, which search may have missed.
+    known = {canon(h["url"]) for h in hits}
+    extra = dedupe([{"url": h["page"].superseded_by, "title": "", "snippet": ""} for h in hits
+                    if h.get("page") and h["page"].superseded_by and canon(h["page"].superseded_by) not in known])[:4]
+    await read_all(fetcher, extra, account, 4)
+    hits += [h for h in extra if h.get("page")]
+    hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
+    if not hits:
+        return []
+
+    docs = []
+    for h in hits:
+        p = h.get("page")
+        h["name"] = squash(scrub(p.title if p and p.title else h["title"])[0]) or h["url"]
+        h["when"] = (p.date if p else None) or h.get("date")
+        docs.append([(words(h["name"]), 4), (words(urlsplit(h["url"]).path), 2), (words(p.text if p else h["snippet"])[:20000], 1)])
+    rel, fit = bm25(words(query), docs), bm25(role_words(role), docs)
+    top_rel, top_fit = max(rel) or 1, max(fit) or 1
+
+    replaced = {}
+    for h in hits:
+        p = h.get("page")
+        if p and any(w["code"] == "outdated" for w in p.warnings):
+            replaced[id(h)] = "Superseded: the page says a newer one replaces it."
+    groups = {}
+    for h in hits:
+        if h["when"] and (f := family(h["name"])):
+            groups.setdefault((urlsplit(h["url"]).hostname, f), []).append(h)
+    for g in groups.values():
+        newest = max(h["when"] for h in g)
+        for h in g:
+            if h["when"] < newest:
+                replaced.setdefault(id(h), f"A newer version dated {newest} exists.")
+
+    today = dt.date.today()
+    out = []
+    for i, h in enumerate(hits):
+        p, when = h.get("page"), h["when"]
+        age = (today - dt.date.fromisoformat(when)).days if when else None
+        if max_age_days and age is not None and age > max_age_days:
+            continue
+        t = trust(p) if p else .35
+        score = rel[i] / top_rel + .25 * (1 - i / len(hits)) + .5 * t
+        if role:
+            score += .8 * fit[i] / top_fit
+        if age is not None:
+            score += .2 * max(0, 1 - age / 1095)
+        elif max_age_days:
+            score -= .3
+        why = []
+        if id(h) in replaced:
+            score -= 1.2
+            why.append(replaced[id(h)])
+        if p:
+            codes = {w["code"] for w in p.warnings}
+            if "injection" in codes:
+                why.append("Hidden or planted AI instructions were removed.")
+            if "login_required" in codes:
+                score -= .2
+                why.append("Needs a sign-in.")
+        line = best_sentence(p, query + " " + (role or "")) if p else scrub(squash(h["snippet"]))[0]
+        why.append(line or "Matches the words in the query.")
+        out.append((score, {"url": h["url"], "title": h["name"][:300], "date": when, "trust": t, "why": " ".join(why)[:300]}))
+    out.sort(key=lambda x: -x[0])
+    return [r for _, r in out[:10]]

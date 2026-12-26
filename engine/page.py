@@ -1,0 +1,464 @@
+"""Turns a page into small addressable slices, without its hidden text."""
+import datetime as dt
+import io
+import json
+import re
+from dataclasses import dataclass, field
+from urllib.parse import urljoin
+
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+
+from .safety import clean, is_order, scrub
+
+MAX_TOKENS = 900          # a longer section is split at paragraph ends
+INLINE_TABLE = 250        # a small table also stays inside its section
+
+
+def tokens(text):
+    return (len(text) + 3) // 4
+
+
+@dataclass
+class Slice:
+    slice_id: str
+    kind: str
+    title: str
+    content: str
+
+    @property
+    def tokens(self):
+        return tokens(self.content)
+
+
+@dataclass
+class Page:
+    url: str
+    title: str = ""
+    date: str | None = None
+    slices: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    superseded_by: str | None = None
+    links: list = field(default_factory=list)
+    text: str = ""
+    signals: dict = field(default_factory=dict)
+
+    def warn(self, code, detail):
+        w = {"code": code, "detail": detail[:300]}
+        if w not in self.warnings:
+            self.warnings.append(w)
+
+
+# ---------- dates ----------
+MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_M = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+DATE = re.compile(rf"(\d{{4}})-(\d\d?)-(\d\d?)|(\d\d?)(?:st|nd|rd|th)?\s+{_M},?\s+(\d{{4}})|{_M}\s+(\d\d?)(?:st|nd|rd|th)?,?\s+(\d{{4}})", re.I)
+LABEL = re.compile(r"\b(?:last\s+(?:updated|modified|reviewed|revised|changed)|updated|modified|revised|published|posted|issued|date)\b(?:\s+on)?\s*[:\-–]?\s*", re.I)
+
+
+def parse_date(s):
+    m = DATE.search(s or "")
+    if not m:
+        return None
+    g = m.groups()
+    try:
+        if g[0]:
+            d = dt.date(int(g[0]), int(g[1]), int(g[2]))
+        elif g[3]:
+            d = dt.date(int(g[5]), MONTHS[g[4].lower()], int(g[3]))
+        else:
+            d = dt.date(int(g[8]), MONTHS[g[6].lower()], int(g[7]))
+    except ValueError:
+        return None
+    # A date in the future is an effective date, not the day the page changed.
+    return str(d) if dt.date(1990, 1, 1) <= d <= dt.date.today() + dt.timedelta(days=1) else None
+
+
+def _ld(node, key):
+    if isinstance(node, dict):
+        if isinstance(node.get(key), str):
+            yield node[key]
+        for v in node.values():
+            yield from _ld(v, key)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _ld(v, key)
+
+
+def find_date(soup, text):
+    metas = {}
+    for m in soup.find_all("meta"):
+        k = (m.get("property") or m.get("name") or m.get("itemprop") or "").lower()
+        metas.setdefault(k, m.get("content") or "")
+    ld = []
+    for s in soup.find_all("script", type="application/ld+json"):
+        try:
+            ld.append(json.loads(s.string or ""))
+        except ValueError:
+            pass
+    for keys, prop in ((("article:modified_time", "og:updated_time", "last-modified", "dcterms.modified", "datemodified"), "dateModified"),
+                       (("article:published_time", "dcterms.date", "dc.date", "date", "pubdate", "datepublished"), "datePublished")):
+        for v in [metas.get(k) for k in keys] + list(_ld(ld, prop)):
+            if d := parse_date(v):
+                return d
+        labels = []
+        for m in LABEL.finditer(text):
+            is_mod = not re.match(r"published|posted|issued|date", m.group(), re.I)
+            if is_mod == (prop == "dateModified"):
+                near = text[m.end():m.end() + 30]
+                hit = DATE.search(near)
+                if hit and hit.start() < 12 and (d := parse_date(near)):
+                    labels.append(d)
+        if labels:
+            return max(labels) if prop == "dateModified" else labels[0]
+    for t in soup.find_all("time"):
+        if d := parse_date(t.get("datetime") or t.get_text(" ")):
+            return d
+    return None
+
+
+# ---------- hidden text ----------
+RULE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
+PANEL = re.compile(r"accordion|collaps|tab|panel|dropdown|expand|toggle|details|faq|modal|slide", re.I)
+SR = re.compile(r"\b(?:sr-only|visually-hidden|screen-reader(?:-text)?|visuallyhidden)\b")
+NAMED = {"white": "ffffff", "black": "000000"}
+
+
+def _css(s):
+    out = {}
+    for part in (s or "").lower().split(";"):
+        k, _, v = part.partition(":")
+        out[k.strip()] = v.replace("!important", "").strip()
+    return out
+
+
+def _colour(v):
+    v = NAMED.get(v, v)
+    m = re.fullmatch(r"#?([0-9a-f]{3}|[0-9a-f]{6})", v)
+    if m:
+        h = m.group(1)
+        return h if len(h) == 6 else "".join(c * 2 for c in h)
+    m = re.match(r"rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)", v)
+    return "%02x%02x%02x" % tuple(min(255, int(x)) for x in m.groups()) if m else None
+
+
+def hides(st):
+    """'soft' for ways normal pages fold content, 'hard' for ways that only deceive."""
+    num = lambda k: (lambda m: float(m.group()) if m else None)(re.match(r"-?[\d.]+", st.get(k, "")))
+    if num("font-size") == 0 or num("opacity") == 0 or st.get("color") == "transparent":
+        return "hard"
+    if any((num(k) or 0) <= -500 for k in ("left", "top", "right", "text-indent", "margin-left", "margin-top")):
+        return "hard"
+    if st.get("overflow") == "hidden" and any(num(k) is not None and num(k) <= 1 for k in ("height", "width", "max-height")):
+        return "hard"
+    fg, bg = _colour(st.get("color", "")), _colour(st.get("background-color") or st.get("background", ""))
+    if fg and fg == bg:
+        return "hard"
+    if st.get("display") == "none" or st.get("visibility") in ("hidden", "collapse"):
+        return "soft"
+    return None
+
+
+def drop_hidden(soup, page):
+    marks = []
+    for style in soup.find_all("style"):
+        css = re.sub(r"/\*.*?\*/", "", style.string or "", flags=re.S)
+        css = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+        for sel, body in RULE.findall(css)[:3000]:
+            how = hides(_css(body))
+            if how and ":" not in sel:
+                try:
+                    marks += [(e, how) for e in soup.select(sel.strip())]
+                except Exception:
+                    pass
+    for e in soup.find_all(style=True):
+        if how := hides(_css(e["style"])):
+            marks.append((e, how))
+    marks += [(e, "soft") for e in soup.find_all(hidden=True)]
+    marks += [(e, "sr") for e in soup.find_all(class_=SR)]
+    marks += [(e, "soft") for e in soup.find_all("template")]
+    controlled = {x for a in soup.find_all(["a", "button", "label", "summary"]) for x in
+                  f"{a.get('aria-controls', '')} {a.get('data-target', '')} {a.get('data-bs-target', '')} {a.get('href', '') if str(a.get('href', '')).startswith('#') else ''}".replace("#", " ").split()}
+    for e, how in marks:
+        if e.decomposed or e.name in ("html", "body", "script", "style"):
+            continue
+        txt = clean(e.get_text(" ", strip=True))
+        if not txt:
+            continue
+        if is_order(txt):
+            page.warn("injection", "Removed hidden text that tried to give instructions to an AI agent.")
+        elif how == "sr":
+            continue
+        elif how == "soft" and (e.get("role") == "tabpanel" or any(
+                PANEL.search(" ".join(a.get("class") or []) + " " + (a.get("id") or "")) or a.get("id") in controlled
+                for a in [e, *list(e.parents)[:2]])):
+            continue  # folded tabs and accordions are real content
+        e.decompose()
+
+
+# ---------- content ----------
+BLOCK = {"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "section", "article", "main", "header", "footer", "aside", "nav",
+         "blockquote", "pre", "figure", "figcaption", "form", "fieldset", "address", "details", "summary", "hr", "table", "body", "tr", "td", "th"}
+HEAD = {"h1", "h2", "h3", "h4", "h5", "h6"}
+SKIP = {"script", "style", "noscript", "iframe", "head", "template", "select", "button", "object"}
+
+
+def squash(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def table_md(t):
+    grid, spans = [], {}
+    for r, tr in enumerate(x for x in t.find_all("tr") if x.find_parent("table") is t):
+        row, c = [], 0
+        cells = iter(tr.find_all(["td", "th"], recursive=False))
+        while True:
+            if (r, c) in spans:
+                row.append(spans[r, c]); c += 1
+                continue
+            cell = next(cells, None)
+            if cell is None:
+                if any(k[0] == r and k[1] > c for k in spans):
+                    row.append(""); c += 1
+                    continue
+                break
+            val = squash(cell.get_text(" ")).replace("|", "\\|")
+            if not val and (img := cell.find("img", alt=True)):
+                val = img["alt"]
+            n = lambda k: max(1, min(100, int(cell.get(k)) if str(cell.get(k, "")).isdigit() else 1))
+            for dr in range(n("rowspan")):
+                for dc in range(n("colspan")):
+                    spans[r + dr, c + dc] = val
+        grid.append(row)
+    grid = [g for g in grid if any(g)]
+    if not grid:
+        return ""
+    w = max(map(len, grid))
+    lines = ["| " + " | ".join(g + [""] * (w - len(g))) + " |" for g in grid]
+    return "\n".join([lines[0], "|" + " --- |" * w, *lines[1:]])
+
+
+def slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:48] or "part"
+
+
+class Builder:
+    def __init__(self, page):
+        self.page, self.path, self.buf, self.n, self.quote = page, [], [], 0, 0
+        self.pending = []
+
+    def title(self):
+        return " > ".join(t for _, t in self.path[-2:]) or self.page.title or "Start of page"
+
+    def push(self, s):
+        self.buf.append(s)
+
+    def newline(self):
+        if self.buf and not self.buf[-1].endswith("\n"):
+            self.buf.append("\n")
+
+    def safe(self, text, quoted=False):
+        text, removed, quotes = scrub(text, quoted)
+        if removed:
+            self.page.warn("injection", "Removed page text that tried to give instructions to an AI agent.")
+        return text
+
+    def add(self, kind, title, content):
+        self.n += 1
+        title = squash(self.safe(title))[:160] or kind.title()
+        self.page.slices.append(Slice(f"{kind[0]}{self.n}-{slug(title)}", kind, title, content))
+
+    def flush(self):
+        raw = "".join(self.buf)
+        self.buf = []
+        # Quoted passages are fenced with \x02..\x03 while walking.
+        parts = re.split("(\x02.*?\x03)", raw, flags=re.S)
+        text = "".join(self.safe(p.strip("\x02\x03"), p.startswith("\x02")) for p in parts)
+        paras = [q for p in text.split("\n") if (q := re.sub(r"[ \t\r\f\v]+", " ", p).strip())]
+        if paras:
+            chunks, cur, size = [], [], 0
+            for p in paras:
+                for piece in ([p] if tokens(p) <= MAX_TOKENS else re.findall(r".{1,3200}(?:\s|$)|.{1,3200}", p, re.S)):
+                    if cur and size + tokens(piece) > MAX_TOKENS:
+                        chunks.append(cur); cur, size = [], 0
+                    cur.append(piece); size += tokens(piece)
+            chunks.append(cur)
+            for i, c in enumerate(chunks):
+                self.add("section", self.title() + (f" (part {i + 1} of {len(chunks)})" if len(chunks) > 1 else ""), "\n".join(c))
+        for item in self.pending:
+            self.add(*item)
+        self.pending = []
+
+    def walk(self, node):
+        for ch in list(node.children):
+            if isinstance(ch, NavigableString):
+                if type(ch) is NavigableString:
+                    self.push(re.sub(r"\s+", " ", str(ch)) if node.name != "pre" else str(ch))
+                continue
+            if not isinstance(ch, Tag) or ch.name in SKIP:
+                continue
+            n = ch.name
+            if n in HEAD:
+                self.flush()
+                lvl, t = int(n[1]), squash(ch.get_text(" "))
+                if t:
+                    self.path = [p for p in self.path if p[0] < lvl] + [(lvl, t)]
+            elif n == "table" and not ch.find("table") and len(ch.find_all("tr")) > 1 and len(ch.find_all(["td", "th"])) > 2:
+                md = self.safe(table_md(ch))
+                cap = ch.find("caption")
+                name = squash(cap.get_text(" ")) if cap else f"{self.title()} (table)"
+                if md:
+                    self.pending.append(("table", name, (f"{name}\n" if cap else "") + md))
+                    self.newline()
+                    self.push(md + "\n" if tokens(md) <= INLINE_TABLE else f"[Table: {name}, in its own slice]\n")
+            elif n == "svg":
+                label = squash(ch.get("aria-label") or "")
+                vals = [squash(x.get_text(" ")) for x in ch.find_all(["title", "desc", "text"])]
+                vals = [v for v in vals if v]
+                if len(vals) > 1 or (label and vals):
+                    fig = ch.find_parent("figure")
+                    cap = fig and fig.find("figcaption")
+                    name = label or (squash(cap.get_text(" ")) if cap else vals[0])
+                    self.pending.append(("chart", name, self.safe(name + "\n" + "\n".join(vals))))
+            elif n == "img":
+                alt = squash(ch.get("alt") or "")
+                if is_order(alt):
+                    self.page.warn("injection", "Removed hidden text that tried to give instructions to an AI agent.")
+                elif len(alt) > 3:
+                    self.push(f" [Image: {alt}] ")
+            elif n == "br":
+                self.push("\n")
+            elif n in ("blockquote", "q", "pre", "code"):
+                if n in ("blockquote", "pre"):
+                    self.newline()
+                if self.quote or ch.find(list(HEAD) + ["table"]):
+                    self.walk(ch)
+                else:
+                    self.quote += 1
+                    self.push("\x02"); self.walk(ch); self.push("\x03")
+                    self.quote -= 1
+                if n in ("blockquote", "pre"):
+                    self.newline()
+            elif n in ("nav", "footer", "aside") and node.name != "article":
+                self.flush()
+                keep, self.path = self.path, [(1, {"nav": "Navigation", "footer": "Footer", "aside": "Sidebar"}[n])]
+                self.walk(ch); self.flush()
+                self.path = keep
+            elif n in BLOCK:
+                self.newline()
+                if n == "li":
+                    self.push("- ")
+                self.walk(ch)
+                self.push(" ") if n in ("td", "th") else self.newline()
+            else:
+                self.walk(ch)
+
+
+OUTDATED = re.compile(
+    r"\b(?:(?:has|have) been|was|is|are|now)\s+(?:superseded|replaced|obsoleted|retired|withdrawn|rescinded|repealed)\b(?!\s+(?:in part|the))"
+    r"|^\W*(?:superseded|replaced|obsoleted) by\b"
+    r"|\b(?:this|the) (?:page|document|version|article|guide|policy|notice|release)\s+(?:is|has been|was)\s+(?:now )?(?:out ?of ?date|outdated|archived|deprecated|no longer (?:current|maintained|updated|in (?:force|effect)|valid))"
+    r"|\b(?:you are (?:viewing|reading)|this is) an? (?:old|older|archived|outdated|previous|superseded)\s+(?:version|copy|edition)", re.I | re.M)
+SELF = re.compile(r"\b(?:this|these)\b[^.\n]{0,60}$", re.I)
+WALL = re.compile(r"\b(?:sign|log) ?in (?:to|or)\b[^.\n]{0,60}\b(?:view|read|see|continue|access|register|repl)|\b(?:members|subscribers) only\b|\byou must (?:be logged|log|sign) ?in\b|\blogin required\b|\bplease (?:sign|log) ?in\b", re.I)
+
+
+def find_replacement(soup, page):
+    """Only trust a banner: near the top, or a sentence about this page itself."""
+    body = soup.body or soup
+    for e in body.find_all(["p", "div", "aside", "section", "strong", "em", "span", "li", "td"]):
+        t = squash(e.get_text(" "))
+        if not 10 < len(t) < 400 or not (m := OUTDATED.search(t)):
+            continue
+        a = next((a for a in e.find_all("a", href=True) if not a["href"].startswith("#")), None)
+        cls = " ".join(e.get("class") or [])
+        if not (m.start() == 0 or re.search(r"\b(?:this|you are)\b", t[:m.end()], re.I) or SELF.search(t[:m.start()])
+                or re.search(r"banner|notice|alert|warning|status|supersed|archiv", cls, re.I)):
+            continue
+        page.warn("outdated", scrub("This page says: " + t)[0] or "This page says it is outdated.")
+        if a:
+            page.superseded_by = urljoin(page.url, a["href"])
+        return
+
+
+def finish(page):
+    page.text = "\n".join(f"{s.title}\n{s.content}" for s in page.slices if s.kind != "table")
+    return page
+
+
+def parse_html(html, url):
+    soup = BeautifulSoup(html, "lxml")
+    page = Page(url)
+    n_scripts = len(soup.find_all("script", src=True))
+    password = soup.find("input", type="password") is not None
+    for c in soup.find_all(string=lambda s: isinstance(s, Comment)):
+        c.extract()
+    drop_hidden(soup, page)
+    b = Builder(page)
+    h1 = soup.find("h1")
+    page.title = squash(b.safe(soup.title.get_text() if soup.title else "")) or (squash(b.safe(h1.get_text(" "))) if h1 else "")
+    body = soup.body or soup
+    b.walk(body)
+    b.flush()
+    text = body.get_text(" ")
+    page.date = find_date(soup, squash(text))
+    find_replacement(soup, page)
+    base = soup.find("base", href=True)
+    root = urljoin(url, base["href"]) if base else url
+    for a in body.find_all("a", href=True):
+        u = urljoin(root, a["href"].strip())
+        if u.startswith(("http://", "https://")):
+            page.links.append((u.split("#")[0], squash(a.get_text(" "))[:200]))
+    size = len(squash(text))
+    if WALL.search(text) and (password or size < 1500) or password and size < 300:
+        page.warn("login_required", "Some or all of this page needs a sign-in, so its content may be missing.")
+    elif size < 200 and n_scripts and not page.slices or size < 60 and n_scripts:
+        page.warn("partial", "This page is built by scripts in a browser, so its content could not be read.")
+    low = text.lower()
+    page.signals = {
+        "affiliate": len(re.findall(r"affiliate|sponsored|we may earn|commission|promo code|coupon", low)),
+        "tested": len(re.findall(r"\b(?:we|i) (?:measured|tested|benchmarked|ran|timed|compared)\b|\bmethodology\b|\bp9[59]\b|\braw (?:data|results)\b", low)),
+        "user": len(re.findall(r"\b(?:reviewed by|verified purchase|user review|posted by)\b", low)),
+        "author": bool(soup.find(attrs={"rel": "author"}) or soup.find("meta", attrs={"name": "author"})),
+    }
+    return finish(page)
+
+
+def parse_text(text, url, title=""):
+    page = Page(url, title=title or url.rsplit("/", 1)[-1])
+    b = Builder(page)
+    lines, fence = text.split("\n"), False
+    for line in lines:
+        if line.startswith("```"):
+            fence = not fence
+        m = None if fence else re.match(r"(#{1,6})\s+(.+)", line)
+        if m:
+            b.flush()
+            b.path = [p for p in b.path if p[0] < len(m[1])] + [(len(m[1]), m[2].strip())]
+        else:
+            b.push(line + "\n")
+    b.flush()
+    page.date = find_date(BeautifulSoup("", "lxml"), squash(text[:20000]))
+    return finish(page)
+
+
+def parse_pdf(data, url):
+    from pypdf import PdfReader
+    r = PdfReader(io.BytesIO(data))
+    page = Page(url, title=squash(clean(str((r.metadata or {}).get("/Title") or ""))) or url.rsplit("/", 1)[-1])
+    b = Builder(page)
+    for i, p in enumerate(r.pages, 1):
+        try:
+            txt = p.extract_text(extraction_mode="layout") if len(r.pages) <= 60 else p.extract_text()
+        except Exception:
+            txt = ""
+        first = next((squash(x) for x in txt.split("\n") if len(x.strip()) > 3), "")
+        b.path = [(1, f"Page {i}: {first[:80]}")]
+        # Keep column gaps visible; plain squashing would run table columns together.
+        b.push(re.sub(r" {3,}", " | ", "\n".join(x.strip() for x in txt.split("\n"))) + "\n")
+        b.flush()
+    if not page.slices:
+        page.warn("partial", "This PDF has no readable text. It may be a scan.")
+    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.text if page.text else " ".join(s.content for s in page.slices[:3]))[:20000])
+    if not page.date and (m := re.search(r"D:(\d{4})(\d\d)(\d\d)", str((r.metadata or {}).get("/ModDate") or ""))):
+        page.date = parse_date("-".join(m.groups()))
+    return finish(page)
