@@ -8,7 +8,9 @@ AI agents search the web with tools made for people. They open a page and get ev
 
 Axiom gives an agent three small calls. `/find` picks the page. `/inspect` lists what is on it, with the exact line first. `/open` returns only that piece, word for word, with its source.
 
-On 13 long public pages it used 70% to 98% fewer tokens than reading the whole page, and the answer was in the first two pieces every time.
+On 13 long public pages it used 91% to 99% fewer tokens than reading the whole page, and the answer was in the first two pieces every time.
+
+In the organizers' practice benchmark it solved 46 of 55 tasks. Our first run on those tasks solved 19.
 
 ## What makes it different
 
@@ -33,6 +35,7 @@ The code was written with Claude Code, directed by the team.
 ## What we learned
 
 - **Test on questions you haven't seen.** Sets we had already fixed looked nearly perfect. On new questions the first try was 40 of 50 for a question alone, and 35 of 58 for a question about one link.
+- **A secret exam keeps you honest.** We wrote 60 harder questions and looked only at the total, never at the misses. The engine gets 36 of 60 there, while it gets 93 of 100 on the questions we worked on.
 - **Slow sites are a real failure.** Pages that arrive in drips once held a call for 55 seconds. A browser tab that hung while closing could do the same. Both now have firm limits.
 
 ## What it can't do yet

@@ -36,9 +36,9 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 
 > "Now a research paper. The answer is one number in a table on page six."
 
-**Point at the yellow 4.49, then at the 98%. Click "Extract" on the right.**
+**Point at the yellow 4.49, then at the 99%. Click "Extract" on the right.**
 
-> "This is all the agent receives: about 38 tokens, word for word. Counting the outline too, that's 98 percent less than reading the whole paper."
+> "This is all the agent receives: about 38 tokens, word for word. Counting the outline too, that's 99 percent less than reading the whole paper."
 
 ## 5. How it works (1:45 to 2:00)
 
@@ -50,7 +50,7 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 
 **Click "Accuracy" at the top.**
 
-> "We tested it on questions it had never seen. It got 40 of 50 web questions right the first time. Short, vague questions about one page are weaker, at 35 of 58. We show both."
+> "We tested it on questions it had never seen. It got 40 of 50 web questions right the first time. Short, vague questions about one page are weaker, at 35 of 58. In the organizers' practice benchmark it solved 46 of 55 tasks, up from 19."
 
 ## 7. Produck (2:15 to 2:30)
 
@@ -64,4 +64,4 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 - **An answer changed:** say what is on the screen. Don't read a number that isn't there.
 - **You run over 3 minutes:** leave out part 3.
 
-*Every question here was run on 26 December 2026 and gave the answer described.*
+*Every question here was run on 27 December 2026 and gave the answer described.*

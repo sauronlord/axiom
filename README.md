@@ -55,6 +55,7 @@ page ──────> /inspect ─> fetch.py   safe download, sign-in, time l
                          browser.py headless Chromium, only when a page is built by scripts
                          page.py    sections, tables, charts, dates, "outdated" notices
                          safety.py  removes hidden text and orders aimed at an AI
+                         needs.py   the prices, limits or protections a job role needs
                          extreme.py most, least, second highest: compares a table's rows
                          facts.py   the line with the date, year, name or designer asked for
                          rank.py    first a part that holds every fact asked for, then whole sections
@@ -68,33 +69,33 @@ Agents often open only the first part listed. So when the facts stand in differe
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 228 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 312 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
-**Safety.** Private and internal addresses are refused, on every redirect too. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
+**Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. The server answers only the computer it runs on, and other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
 
 **Time limits.** A call is answered or given up within 18.5 seconds, because the contract allows 20. A large PDF gets up to 55 of the 60 seconds the contract allows for large sources. If a page is only half loaded when time runs out, the reply says so with a `partial` warning.
 
 ## Measured results
 
-Real public pages, last run on 26 December 2026. Pages change, so your numbers may move a little.
+Real public pages, last run on 27 December 2026. Pages change, so your numbers may move a little.
 
 | What was checked | Result | Command |
 | --- | --- | --- |
-| **Our broad set, questions kept aside:** 46 questions of 14 kinds, checked at milestones only | 36 of 46. Before this round of work: 31 | `bench/broad.py held-out` |
-| Our broad set, questions we worked on | 62 of 67, up to 64 on a quiet computer. Before this round of work: 48 | `bench/broad.py work` |
-| One question asked for three job roles, on 8 products chosen later | 6 of 8 after fixes, 3 of 8 on the first try | `bench/broad.py all role2` |
-| **As a plain agent works:** short keyword searches, first three results, first piece of each only, on 17 questions written after tuning | 15 of 17 when last run in full. The first version: 8 of 17 | `bench/agent.py held-out` |
-| The same on 21 newer questions, written before the latest fixes | 18 of 21 when last run in full (facts: 16 of 17; one question asked by three roles: 2 of 4) | `bench/agent.py unseen` |
-| The same on the 38 questions used for tuning | 36 of 38 when last run in full. The first version: 22 of 38 | `bench/agent.py` |
+| **The organizers' practice benchmark** | 46 of 55 on run 13. Our first run on these 55 tasks: 19 | `bash practice.sh` |
+| **Our secret exam:** 60 harder questions of 8 kinds. The person changing the engine sees totals only | 36 of 60. Before the last change: 33, so expect a few either way | `bench/exam.py` |
+| Our broad set, questions kept aside: 67 of 18 kinds, checked at milestones only | 48 of 67 | `bench/broad.py held-out` |
+| Our broad set, questions we worked on | 93 of 100 | `bench/broad.py work` |
+| One question asked for three job roles, on 8 products | 7 of 8 after fixes, 3 of 8 on the first try | `bench/broad.py all role2` |
+| **As a plain agent works:** short keyword searches, first three results, first piece of each only | 37 of 38 on the questions used for tuning (first version: 22 of 38), and 15 of 17 and 19 of 20 on two later sets, which were also looked at since | `bench/agent.py`, then `held-out`, then `fresh` |
 | Hard formats (PDF tables, big tables, long specs): answer in the first piece | 10 of 11 | `bench/probe.py` |
-| The same, on pages picked after tuning | 7 of 8 | `bench/probe.py holdout` |
-| Near-identical names: the line is about the right thing | 56 of 57 after fixes. The last 19 scored 15 on the first try | `bench/names.py`, then `second`, then `third` |
-| `/find` puts the right page first | 17 of 20, and 19 of 20 in the top three | `bench/sources.py`, then `holdout` |
+| The same, on pages picked after tuning | 6 of 8 | `bench/probe.py holdout` |
+| Near-identical names: the line is about the right thing | 55 of 57 after fixes. The last 19 scored 15 on the first try | `bench/names.py`, then `second`, then `third` |
+| `/find` puts the right page first | 18 of 20, and 19 of 20 in the top three | `bench/sources.py`, then `holdout` |
 | Company reports: right report first, and the figure in the first three pieces | 8 of 8, and 8 of 8 | `bench/kinds.py filing` |
 | Big public tables: right source first, and the row in the first piece | 8 of 8, and 8 of 8 | `bench/kinds.py table` |
-| Newest versions on a given day: maker's site first, and both dates in the first three pages | 7 of 7, and 6 of 7 | `bench/kinds.py version` |
-| Questions that need two pages: right source first, and all facts in the first three pages | 4 of 4, and 4 of 4 | `bench/kinds.py two` |
+| Newest versions on a given day, asked as a long sentence: maker's site first, and both dates in the first three pages | 7 of 7, and 4 of 7 | `bench/kinds.py version` |
+| Questions that need two pages, asked as one long sentence: right source first, and all facts in the first three pages | 4 of 4, and 3 of 4 | `bench/kinds.py two` |
 | Tokens saved against the whole page | 91% to 99% on 13 pages, with the answer in the first two pieces every time | `bench/measure.py 8787`, then `holdout` |
 
 Run each with `.venv/bin/python`. `measure.py` needs the server running, and one of its 14 links now returns "not found", so 13 are counted.
@@ -108,7 +109,7 @@ Run each with `.venv/bin/python`. `measure.py` needs the server running, and one
 
 After each set we fixed what we could, so those sets score higher now. The table shows the first try, which is the fair number for a new question. No first-try test has been done since the last fixes.
 
-Except for the "after tuning" and first-try rows, the engine was improved on these same pages. These are our own checks, not the organizers' benchmark.
+Except for the secret exam, the kept-aside questions and the first-try rows, the engine was improved on these same pages. All rows but the first are our own checks.
 
 ## Test
 
@@ -120,8 +121,9 @@ Except for the "after tuning" and first-try rows, the engine was improved on the
 
 ## Known limits
 
-- In our kept-aside questions the weakest kinds are papers (1 of 3), one question asked for several roles on a small site (0 of 2), and single rows of large tables (4 of 6).
-- The two groups of role questions were partly tuned on. The kept-aside total was also used once to find which of several changes had made role answers worse, so it is not perfectly untouched.
+- The weakest kind is one question asked for several job roles: 5 of 10 in the secret exam, and none of the 4 such tasks in the practice benchmark.
+- In the secret exam, everyday questions (0 of 4) and the newest edition of something (3 of 8) are weak too.
+- Some role questions were partly tuned on, one role check was widened after we saw a correct answer it had refused ("512 MiB"), and one exam question was seen by accident. No change was made because of it. The kept-aside total was also used once to find which of several changes had made role answers worse, so it is not perfectly untouched.
 - When the computer is badly overloaded, a call can pass 20 seconds. In normal use the slowest was about 18, for a company's yearly report.
 - It quotes. It does not reason, add things up, or join facts from several pages. Questions that need a conclusion from two or three pages get the facts, not the conclusion.
 - Vague questions about one page ("who built it") are the weakest.
@@ -129,6 +131,7 @@ Except for the "after tuning" and first-try rows, the engine was improved on the
 - Several sites agreeing is a hint, not proof. A page that is out of date can still win.
 - "No longer supported" banners in software docs are not recognised yet.
 - PDF tables with stacked headings can lose a heading. Scanned PDFs are reported, not read.
+- Wikipedia, Wikidata and other free services refuse callers who ask too often. Axiom then waits, and answers can be weaker for a while.
 - Orders aimed at an AI are spotted by wording, mostly in English. New wording can get through, so agents should still treat page text as data.
 - Originals are looked up only from a formal reference: a US case citation, an RFC or arXiv number, or a paper's exact title in quotes.
 - Token counts are estimates, at 4 characters per token.
