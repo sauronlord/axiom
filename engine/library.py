@@ -8,11 +8,14 @@ import datetime as dt
 import re
 import weakref
 import time
+import logging
 from urllib.parse import quote, urlsplit
 
 from bs4 import BeautifulSoup
 
 from .page import parse_date
+
+log = logging.getLogger("engine")
 
 MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
 DAY = re.compile(rf"\b(?:(?:{MONTHS}) \d{{1,2}},? \d{{4}}|\d{{1,2}} (?:{MONTHS}) \d{{4}}|\d{{4}}-\d\d-\d\d)\b")
@@ -293,10 +296,13 @@ async def polite(client, url, tries=3, **ask):
     for n in range(tries):
         async with room:
             r = await client.get(url, **ask)
-        if r.status_code != 429 or n == tries - 1:
+        busy = r.status_code == 429 or r.status_code == 403 and "sec.gov" in url and not n  # the SEC says "forbidden" when it means "slower"
+        if not busy or n == tries - 1:
             break
         wait = r.headers.get("retry-after", "")
         await asyncio.sleep(min(3, max(1, int(wait))) if wait.isdigit() else .7 * (n + 1))
+    if r.status_code >= 400:
+        log.warning("%s refused a lookup: HTTP %s", urlsplit(url).hostname, r.status_code)
     r.raise_for_status()
     return r
 

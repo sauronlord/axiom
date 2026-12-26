@@ -39,7 +39,7 @@ async def tavily(client, query, days):
             try:
                 return await signed_in(tvly, query, days, site)
             except Exception as e:
-                log.warning("tvly search failed: %s", type(e).__name__)
+                log.warning("tvly search failed: %s %s", type(e).__name__, e if isinstance(e, RuntimeError) else "")
                 if isinstance(e, asyncio.TimeoutError):
                     break
                 await asyncio.sleep(wait)
@@ -64,6 +64,11 @@ def one_site(query):
     return (query[:m.start()], m[1]) if m else (query, None)
 
 
+def reason(text):
+    """The end of an error message, short and without anything that looks like a key."""
+    return re.sub(r"\S*(?:tvly-|eyJ)\S*|\b[A-Za-z0-9_\-]{24,}\b", "***", " ".join(text.decode("utf-8", "replace").split()))[-160:]
+
+
 async def signed_in(tvly, query, days, site=None):
     # The question goes in through stdin ("-"), so it can never be read as an option.
     args = ["search", "--json", "--max-results", "10"]
@@ -71,15 +76,15 @@ async def signed_in(tvly, query, days, site=None):
         args += ["--start-date", str(dt.date.today() - dt.timedelta(days=days))]
     if site:
         args += ["--include-domains", site]
-    p = await asyncio.create_subprocess_exec(tvly, *args, "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    p = await asyncio.create_subprocess_exec(tvly, *args, "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        out, _ = await asyncio.wait_for(p.communicate((" ".join(query.split())[:390] + "\n").encode()), 6)
+        out, err = await asyncio.wait_for(p.communicate((" ".join(query.split())[:390] + "\n").encode()), 6)
     finally:
         if p.returncode is None:
             p.kill()
             await p.wait()
     if p.returncode:
-        raise RuntimeError("tvly failed")
+        raise RuntimeError(f"exit {p.returncode}: {reason(err or out)}")
     return tavily_hits(json.loads(out))
 
 

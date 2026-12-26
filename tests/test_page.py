@@ -162,3 +162,19 @@ def test_a_very_long_table_is_read_quickly():
     began = time.monotonic()
     out = table_md(BeautifulSoup(f"<table>{rows}</table>", "lxml").table)
     assert out.count("\n") >= 5999 and time.monotonic() - began < 4
+
+
+def test_a_comment_can_not_send_the_reader_elsewhere():
+    line = "This page has been superseded by <a href='{}'>the new one</a>."
+    ours = page("<h1>Limits</h1><p class='notice'>" + line.format("/new") + "</p><p>Old text.</p>")
+    assert ours.superseded_by and ours.superseded_by.endswith("/new")
+    said = page("<h1>Limits</h1><p>Text.</p><div class='comments'><p>" + line.format("/new") + "</p></div>")
+    assert not said.superseded_by and "outdated" not in codes(said)
+    away = page("<h1>Limits</h1><p>" + line.format("https://stranger.example/new") + "</p>")
+    assert not away.superseded_by and "outdated" in codes(away)
+
+
+def test_a_failed_search_says_why_without_showing_a_key():
+    from engine.search import reason
+    assert reason(b"Error: usage limit reached") == "Error: usage limit reached"
+    assert "abc123" not in reason(b"bad key tvly-dev-abc123abc") and "eyJ" not in reason(b"token eyJhbGciOi.x.y")

@@ -139,3 +139,19 @@ def test_the_list_of_exhibits_does_not_answer_a_question_about_the_accounts():
     ex = "".join(row(f"10.{i}", f"Acme Corporation 20{i:02d} Deferral Plan for Outside Directors, effective December 31, 2022", "10-K", "2022") for i in range(8, 20))
     p = parse_html(f"<title>acme-2022</title><table>{ex}</table><table>{row('', 'Dec 31, 2022', 'Dec 25, 2021')}{''.join(row(f'Line {i} of the statement', i, i + 1) for i in range(12))}{row('Total current assets', '50,777', '58,333')}</table>", "https://x.org/i")
     assert "50,777" in get_slice(p, outline(p, "From Acme Corporation's FY2022 Form 10-K, what were total current assets as of December 31, 2022?", 10)[0]["slice_id"]).content
+
+
+def test_the_company_archive_is_asked_again_after_one_refusal():
+    import asyncio
+    import httpx
+    import pytest
+    from engine.library import polite
+
+    class Busy:
+        def __init__(self, *codes): self.codes = list(codes)
+        async def get(self, url, **k): return httpx.Response(self.codes.pop(0), request=httpx.Request("GET", url))
+    assert asyncio.run(polite(Busy(403, 200), "https://www.sec.gov/x")).status_code == 200
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(polite(Busy(403, 403, 200), "https://www.sec.gov/x"))
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(polite(Busy(403, 200), "https://other.example/x"))

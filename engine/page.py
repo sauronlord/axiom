@@ -439,6 +439,21 @@ OUTDATED = re.compile(
 WALL = re.compile(r"\b(?:sign|log) ?in (?:to|or)\b[^.\n]{0,60}\b(?:view|read|see|continue|access|register|repl)|\b(?:members|subscribers) only\b|\byou must (?:be logged|log|sign) ?in\b|\blogin required\b|\bplease (?:sign|log) ?in\b", re.I)
 
 
+VISITORS = re.compile(r"(?:^|[-_ ])(?:comments?|commentlist|repl(?:y|ies)|disqus|reviews?|discussion|guestbook|user-?content)(?:$|[-_ ])", re.I)
+
+
+def by_visitor(e):
+    """Whether a piece of a page stands among its comments or reviews, which anyone may write."""
+    return any(VISITORS.search(" ".join(x.get("class") or []) + " " + (x.get("id") or "")) or "comment" in str(x.get("itemtype", "")).lower() for x in [e, *e.parents] if x.name not in (None, "[document]", "html", "body"))
+
+
+def same_site(a, b):
+    """True for two addresses of one owner, as docs.x.org and www.x.org."""
+    a, b = ((urlsplit(u).hostname or "").split(".") for u in (a, b))
+    keep = 3 if len(a) > 2 and len(a[-1]) == 2 and len(a[-2]) <= 3 else 2
+    return a[-keep:] == b[-keep:]
+
+
 def find_replacement(soup, page):
     """Only trust a banner: near the top, or a sentence about this page itself."""
     body = soup.body or soup
@@ -448,6 +463,8 @@ def find_replacement(soup, page):
             continue
         if (box := e.find_parent("table")) and re.search(r"\b(?:Preceded|Succeeded) by\b", box.get_text(" ")):
             continue  # a line of holders of a record or an office, which is about them and not about the page
+        if by_visitor(e):
+            continue
         a = next((a for a in e.find_all("a", href=True) if not a["href"].startswith("#")), None)
         cls = " ".join(e.get("class") or [])
         if not (m.start() == 0 or re.search(r"\bthis\b[^.;:]{0,40}$|\bthis (?:page|document|version|article|guide|policy|notice|release)\b[^.;:]*$|you are", t[:m.start()] + (m.group() if re.match(r"\W*(?:this|the|you are)\b", m.group(), re.I) else ""), re.I)
@@ -456,7 +473,9 @@ def find_replacement(soup, page):
         page.warn("outdated", scrub("This page says: " + t)[0] or "This page says it is outdated.")
         if a:
             try:
-                page.superseded_by = urljoin(page.url, a["href"])
+                target = urljoin(page.url, a["href"])
+                if same_site(page.url, target):  # a page may say that it is old, but not send the reader to a stranger
+                    page.superseded_by = target
             except ValueError:
                 pass
         return
