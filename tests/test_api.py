@@ -243,6 +243,23 @@ def test_demo_page_compares_whole_page_with_our_slice(api, site):
         d = c.post("/demo/compare", json={"url": site + "/long", "query": "upload limit per minute"}).json()
     assert "137 per minute" in d["slice"]["content"] and d["full_tokens"] > 5 * d["slice_tokens"]
     assert "Background detail 59" in d["full"]
+    # the viewer finds the answer's part among the parts it is given
+    part = next(p for p in d["parts"] if p["id"] == d["slice"]["slice_id"].split("~")[0])
+    assert "137 per minute" in part["content"] and d["cut"] is False
+
+
+def test_demo_files_are_served_from_this_machine_only(api):
+    import re
+    from fastapi.testclient import TestClient
+    from server import app
+    with TestClient(app) as c:
+        page = c.get("/demo").text
+        files = set(re.findall(r'(?:href|src)="(/demo/assets/[^"]+)"', page))
+        assert len(files) >= 4 and all(c.get(f).status_code == 200 for f in files)
+        css, js = c.get("/demo/assets/style.css").text, "".join(c.get(f"/demo/assets/{f}.js").text for f in ("app", "answer", "viewer", "dom"))
+        assert not re.search(r'(?:href|src)="https?:|url\(["\']?https?:', page + css)
+        assert "innerHTML" not in js and "insertAdjacentHTML" not in js  # page text is untrusted
+        assert c.get("/demo/assets/../server.py").status_code == 404 and c.get("/demo/assets/%2e%2e/server.py").status_code == 404
 
 
 def test_demo_says_when_the_page_has_no_answer(api, site):

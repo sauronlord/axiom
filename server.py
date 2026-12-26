@@ -17,6 +17,7 @@ from typing import Optional
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from engine.fetch import EngineError, Fetcher
@@ -172,7 +173,10 @@ class Compare(Strict):
 
 @app.get("/demo")
 async def demo():
-    return FileResponse(os.path.join(HERE, "demo.html"), media_type="text/html")
+    return FileResponse(os.path.join(HERE, "web", "index.html"), media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/demo/assets", StaticFiles(directory=os.path.join(HERE, "web")))
 
 
 @app.post("/demo/compare")
@@ -183,8 +187,14 @@ async def compare(r: Compare, req: Request):
     if not outline:
         raise EngineError("not_found", "There is nothing readable on that page.")
     s = get_slice(page, outline[0]["slice_id"])
-    return {"title": page.title, "url": page.url, "found": bool(score_units(page, r.query)), "date": page.date, "warnings": page.warnings + not_there(page, r.query), "missing": missing_names(page, r.query), "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
-            "slice": {"title": outline[0]["title"], "kind": s.kind, "content": s.content, "line": best_line(page, r.query, s)}, "slice_tokens": s.tokens,
+    parts, room = [], 400_000  # what the viewer draws; the engine itself always reads everything
+    for p in page.slices:
+        room -= len(p.content)
+        if room < 0 and p.slice_id != s.slice_id.split("~")[0]:
+            continue
+        parts.append({"id": p.slice_id, "title": p.title, "kind": p.kind, "content": p.content})
+    return {"parts": parts, "cut": len(parts) < len(page.slices), "title": page.title, "url": page.url, "found": bool(score_units(page, r.query)), "date": page.date, "warnings": page.warnings + not_there(page, r.query), "missing": missing_names(page, r.query), "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
+            "slice": {"slice_id": outline[0]["slice_id"], "title": outline[0]["title"], "kind": s.kind, "content": s.content, "line": best_line(page, r.query, s)}, "slice_tokens": s.tokens,
             "outline_tokens": tokens(json.dumps(outline))}
 
 

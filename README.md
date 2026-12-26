@@ -21,7 +21,7 @@ Put `TAVILY_API_KEY=...` in `.env` (never committed) to lift Tavily's low no-key
 
 ## See it
 
-Start the server, then open http://127.0.0.1:8787/demo to compare a whole page with the one piece an agent gets.
+Start the server, then open http://127.0.0.1:8787/demo to ask a question about any PDF or web page and see the answer marked in its source, with the token cost of both.
 
 ## Test
 
@@ -41,7 +41,8 @@ Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, 
 
 | File | Job |
 | --- | --- |
-| `server.py` | The three endpoints, limits and errors |
+| `server.py` | The three endpoints, limits and errors, and the demo |
+| `web/` | The demo page: `app.js` (search and states), `answer.js` (answer card), `viewer.js` (document), `dom.js` (helpers). No build step. Geist font, OFL licence |
 | `engine/fetch.py` | Fetching, sign-in, private-address blocking |
 | `engine/browser.py` | Headless browser for script-built pages |
 | `engine/page.py` | Slicing, dates, hidden text, outdated notices |
