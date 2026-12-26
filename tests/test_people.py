@@ -62,3 +62,39 @@ def test_the_next_holder_of_a_record_does_not_replace_the_page():
     row = "<table><tr><td>Longest span</td></tr><tr><td>Preceded by<br>Orr Bridge</td><td>Vane Bridge 1937-1964</td><td>Superseded by <a href='/kell'>Kell Bridge</a></td></tr></table>"
     p = parse_html(f"<title>Vane Bridge</title><h1>Vane Bridge</h1><p>Vane Bridge opened in 1937.</p>{row}", "https://a.example/vane")
     assert not p.superseded_by and not p.warnings
+
+
+def test_a_company_is_known_by_the_one_word_people_use():
+    from engine.library import which_company
+    known = {"names": {("cisco", "systems"): 1, ("boston", "scientific"): 2}, "tickers": {}, "words": {"cisco": 1, "boston": 2}}
+    assert which_company("Cisco fiscal 2021 goodwill", known, True) == 1
+    assert not which_company("City of Boston annual report 2021", known)
+
+
+def test_a_city_is_not_the_company_called_city():
+    from engine.library import which_company
+    assert not which_company("City of Boston annual report", {"names": {("city",): 7}, "tickers": {}})
+
+
+def test_a_heading_row_brings_the_figures_below_it():
+    from engine.rank import get_slice, outline
+    rows = "".join(f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in [("Assets", ""), ("Cash", "8,096"), ("Stock on hand", "5,953"), ("Land and buildings", "19,279"), ("Patents bought", "22,933"), ("Other items", "10,000"), ("", "$66,261"), ("Liabilities", ""), ("Loans", "2,412"), ("Trade payables", "4,609")])
+    p = parse_html(f"<title>Orr annual report</title><h1>Orr annual report</h1><h2>Balance sheet</h2><table><tr><th>December 31</th><th>2021</th></tr>{rows}</table><p>{'The notes are part of these accounts. ' * 30}</p>", "https://a.example/orr")
+    q = "Orr 2021 Form 10-K consolidated balance sheet total assets"
+    assert "66,261" in get_slice(p, outline(p, q, 3)[0]["slice_id"]).content
+
+
+def test_public_services_are_asked_again_after_a_refusal():
+    import asyncio
+    import httpx
+    from engine.library import polite
+    seen = []
+
+    def reply(r):
+        seen.append(r.url.host)
+        return httpx.Response(429 if len(seen) == 1 else 200, json={"ok": 1}, headers={"retry-after": "1"})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as c:
+            return (await polite(c, "https://data.sec.gov/x")).json(), (await polite(c, "https://en.wikipedia.org/x")).json()
+    assert asyncio.run(go()) == ({"ok": 1}, {"ok": 1}) and len(seen) == 3

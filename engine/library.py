@@ -32,20 +32,28 @@ def plain_name(text):
     return tuple(ws[1:] if len(ws) > 1 and ws[0] == "the" else ws)
 
 
+ACCOUNTS = set("""consolidated balance balances sheet sheets statement statements annual quarterly report reports form fiscal year total assets
+    liabilities goodwill inventory inventories cash income earnings revenue revenues equity debt operating financial item note table notes shares stock
+    property equipment current value fair january february march april june july august september october november december""".split())
+
+
 async def companies(client):
     if time.monotonic() - COMPANIES["at"] > 86400 or not COMPANIES["names"]:
         r = await client.get("https://www.sec.gov/files/company_tickers.json", timeout=6)
         r.raise_for_status()
-        names, tickers = {}, {}
-        for x in r.json().values():  # largest first, so a shared name means the larger company
+        names, tickers, words = {}, {}, {}
+        for rank, x in enumerate(r.json().values()):  # largest first, so a shared name means the larger company
             if n := plain_name(x["title"]):
                 names.setdefault(n, x["cik_str"])
+                for w in set(n):
+                    words.setdefault(w, {}).setdefault(x["cik_str"], rank)
             tickers.setdefault(x["ticker"], x["cik_str"])
-        COMPANIES.update(at=time.monotonic(), names=names, tickers=tickers)
+        COMPANIES.update(at=time.monotonic(), names=names, tickers=tickers, words={
+            w: next(iter(c)) for w, c in words.items() if len(w) > 3 and len(c) <= 4 and min(c.values()) < 1000 and w not in ACCOUNTS})
     return COMPANIES
 
 
-def which_company(query, known):
+def which_company(query, known, short=False):
     """The company the question names. The longest name wins, and it must be written as a name."""
     raw = re.findall(r"[A-Za-z0-9&]+", re.sub(r"['’]s?\b", "", query).replace(".com", " "))
     low, best = [w.lower() for w in raw], None
@@ -55,12 +63,15 @@ def which_company(query, known):
         for b in range(min(len(raw), a + 6), a, -1):
             if best and b - a <= best[0]:
                 break
-            if (cik := known["names"].get(tuple(low[a:b]))) and (b - a > 1 or len(raw[a]) > 2):
+            if (cik := known["names"].get(tuple(low[a:b]))) and (b - a > 1 or len(raw[a]) > 2 and low[b:b + 1] != ["of"]):  # "City of Boston" is not the company City
                 best = (b - a, cik)
                 break
     if best:
         return best[1]
-    return next((known["tickers"][w] for w in raw if w.isupper() and len(w) > 2 and w in known["tickers"]), None)
+    if cik := next((known["tickers"][w] for w in raw if w.isupper() and len(w) > 2 and w in known["tickers"]), None):
+        return cik
+    # "Cisco" for Cisco Systems, "Disney" for Walt Disney: beside the name of a form, one word is enough when hardly any other company has it.
+    return next((known["words"][l] for w, l in zip(raw, low) if w[0].isupper() and l in known.get("words", {})), None) if short else None
 
 
 def asked_period(query):
@@ -89,18 +100,25 @@ def pick_filings(rows, form, day, year):
     return [r[1:] for r in rows[:1]]
 
 
+FILED = {}  # a company's list of reports, kept for an hour: {file name: (when it was read, the list)}
+
+
 async def filings(client, query):
     """The report itself, from the SEC's archive, when a question is about a company's accounts."""
     if not FILING.search(query):
         return []
-    cik = which_company(FORM.sub(" ", query), await companies(client))
+    cik = which_company(FORM.sub(" ", query), await companies(client), bool(FORM.search(query)))
     if not cik:
         return []
 
     async def table(name):
-        r = await client.get(f"https://data.sec.gov/submissions/{name}", timeout=6)
-        r.raise_for_status()
-        return r.json()
+        at, kept = FILED.get(name, (-1e9, None))
+        if time.monotonic() - at > 3600:
+            if len(FILED) > 40:
+                FILED.clear()
+            kept = (await polite(client, f"https://data.sec.gov/submissions/{name}", timeout=5)).json()
+            FILED[name] = time.monotonic(), kept
+        return kept
     data = await table(f"CIK{cik:010d}.json")
     as_rows = lambda f: list(zip(f["form"], f["reportDate"], f["accessionNumber"], f["primaryDocument"]))
     m, (day, year) = FORM.search(query), asked_period(query)
@@ -124,7 +142,7 @@ async def filings(client, query):
 
 async def exhibits(client, folder, number):
     try:
-        r = await client.get(f"{folder}{number}-index.htm", timeout=4)
+        r = await client.get(f"{folder}{number}-index.htm", timeout=2.5)
         rows = BeautifulSoup(r.text, "lxml").find_all("tr") if r.status_code == 200 else []
     except Exception:
         return []
@@ -270,8 +288,8 @@ QUEUE = weakref.WeakKeyDictionary()  # one short queue for each event loop
 
 
 async def polite(client, url, tries=3, **ask):
-    """Asks a Wikimedia service, two at a time and again after a pause: it refuses a caller who sends many requests at once."""
-    room = QUEUE.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(2))
+    """Asks a public service, two requests at a time and again after a pause: Wikimedia and the SEC refuse a caller who sends many at once."""
+    room = QUEUE.setdefault(asyncio.get_running_loop(), {}).setdefault("sec.gov" in url, asyncio.Semaphore(2))
     for n in range(tries):
         async with room:
             r = await client.get(url, **ask)

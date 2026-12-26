@@ -2,6 +2,7 @@
 import math
 import re
 import unicodedata
+from functools import lru_cache
 from collections import Counter
 from urllib.parse import urlsplit
 
@@ -27,6 +28,7 @@ ROLES = [
 ]
 
 
+@lru_cache(100_000)
 def stem(w):
     if len(w) == 5 and w.endswith("es") and w[2] not in "sxzh":
         return w[:-1]  # lakes, pages and bytes match lake, page and byte
@@ -310,8 +312,9 @@ class Names:
             k *= 2.5  # "Free: 100 projects" reads like a row of a table
         if self.longer:
             count = lambda x: sum(ws[j:j + len(x)] == x for j in range(len(ws)))
+            here = set(ws)
             for x, y in self.longer:
-                if count(y) and count(x) <= count(y):
+                if here.issuperset(y) and count(y) and count(x) <= count(y):
                     k *= .4
                     break
         return k
@@ -721,6 +724,8 @@ def passages(page, query, scored, direct=False, most=2):
             named = asked_rows(s, query)
             picks = sorted([n for x, t, n in scored if t is s and (n in named and i in named or x >= .6 * sc or n != i and rows[s.slice_id][0][n] in rows[s.slice_id][1])][:5])
             p = cut(s, 0, picks=picks)
+            if s.tokens <= 1000 and not any(re.search(r"\d", c) for n in picks for c in body[n].strip("| ").split(" | ")[1:]) and any(re.search(r"\d", x) for x in body[i + 1:]):
+                p = s  # only a heading, such as "Assets" above a list whose total has no name: the figures are in the rows below
             name = squash(body[i].strip("| ").replace(" | ", ", "))
             used |= {(s.slice_id, n) for n in range(len(body))}  # one entry per table
         else:
@@ -736,7 +741,9 @@ def passages(page, query, scored, direct=False, most=2):
                 out.append(p)
                 p.title = f"Exact match: {name if len(name) <= 110 else name[:107] + '...'} [{short_name(s.title, 40)}]"
                 return out
-        if p.tokens < .8 * s.tokens:
+        if p is s:
+            out.append(s)
+        elif p.tokens < .8 * s.tokens:
             name = name if len(name) <= 110 else name[:107] + "..."
             p.title = f"Exact match: {name} [{short_name(s.title, 40)}]"
             out.append(p)
