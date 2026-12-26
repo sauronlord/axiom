@@ -131,7 +131,7 @@ def asked_rows(s, query):
     spans = {}
     for n, u in enumerate(units(s)[1]):
         for c in u.strip("| ").split(" | ")[:3]:
-            c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{1,3}\)|\*", "", c)
+            c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{1,3}\)|\*|(?<=\w) \([^()\s]{1,12}\)$", "", c)  # "Length of day (hrs)" is asked for in any unit
             ws = words(c)
             if ws and re.search(r"[^\W\d_]|^\s*\d+\.\d+\s*$", c) and not DATE.search(c) and not PERIOD.fullmatch(c.strip()) and ws[-1] not in ("sheet", "statement", "table", "million") and set(name(c)) <= asked:
                 spans.setdefault(n, set()).update((i, i + len(ws)) for i in at.get(ws[0], []) if q[i:i + len(ws)] == ws)
@@ -346,7 +346,7 @@ def missing_names(page, query):
 
 
 def weigh(s):
-    return .5 if re.search(r"\b(?:rejected|alternatives considered|open issues|change ?log)\b", s.title, re.I) else .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
+    return .1 if re.fullmatch(r"(?:.* > )?(?:table of )?contents", SUFFIX.sub("", s.title), re.I) and s.content.count("\n-") > 3 else .5 if re.search(r"\b(?:rejected|alternatives considered|open issues|change ?log)\b", s.title, re.I) else .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
 
 
 EXHIBIT = re.compile(r"\b(?:incorporated (?:herein )?by reference|(?:plan|agreement|indenture|trust|by-?laws|certificate)\b.{0,200}\b(?:10|8)-[KQ]\b)|^\| \d{1,3}\.\d{1,3}\b.{0,8}\| [A-Z].{25,}", re.I)
@@ -369,6 +369,28 @@ def main_statements(page, query):
                     if sum(x in labels for x in lines) >= 5:
                         out.add(s.slice_id)
     return out
+
+
+PRINTED = re.compile(r"([^\W\d_][^|]{3,80}?)((?: [†‡*]?[-+−]?\d[\d,.]*(?:%|[MBKG])?\*?){3,})$")  # a row of a printed table that was read as a line of text: "Model A, large 37.1 60.0 39.4"
+
+
+def printed_row(u, asked):
+    """How many words the name of such a row has, when the question holds them all and one is a name with a number in it."""
+    m = PRINTED.fullmatch(u)
+    label = name(m[1]) if m else ()
+    return len(label) if len(label) > 1 and set(label) <= asked and any(CODE.match(w) for w in label) else 0
+
+
+LATEST = re.compile(r"\b(?:latest|newest|most recent|current)\b", re.I)
+SOME_YEAR = re.compile(r"(?<![\d,.\-–/])(?:19|20)\d\d(?![\d,.]\d|\d)")
+
+
+def editions(page, query):
+    """For the latest of something that comes out again and again: the newest year among a page's headings, when they name several. Otherwise None."""
+    if not LATEST.search(query) or SOME_YEAR.search(query):
+        return None
+    years = {int(y) for s in page.slices for y in SOME_YEAR.findall(s.title.split(" > ")[-1])}
+    return max(years) if len(years) > 2 else None
 
 
 def score_units(page, query):
@@ -420,7 +442,8 @@ def score_units(page, query):
         for s in page.slices:
             if s.kind == "table" and (years := set(re.findall(r"\b(?:19|20)\d\d\b", " ".join(units(s)[0] + units(s)[1][:2])))) and not years & ours:
                 other.add(s.slice_id)
-    asked_words = set(words(query))
+    newest = editions(page, query)
+    asked_words, asked_name = set(words(query)), set(name(query))
     called_so, judged = set(words(page.title)), bool(re.search(r"\bv\. ", query))
     headings = {tuple(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) for s in page.slices}
     # "status code 1009": the very thing asked about, unlike the number in a name ("Nova 500") or in the page's own title
@@ -441,6 +464,9 @@ def score_units(page, query):
             sc *= .5  # captions repeat the question's words without answering it
         k = about.about(s, i, u)
         sc *= k
+        printed = s.kind != "table" and printed_row(u, asked_name)
+        if printed:
+            sc *= (2 + min(3, printed)) * 1.3
         if s.kind == "table" and k > .3:  # a row whose own label is in the question, like a country or a year
             if hit := asked[s.slice_id]:
                 if i in hit:
@@ -462,9 +488,11 @@ def score_units(page, query):
             elif accounts and s.kind == "table" and i in asked[s.slice_id] and re.search(r"\b(?:balance sheets?|financial position|statements? of)\b", s.title + s.content[:250], re.I):
                 sc *= 2  # a line item is asked for as the main statement shows it, not as a note breaks it down
         if any(heads.values()):  # "GF" names a column, so only a table with that column can answer
-            sc *= (1.6 if not column or i not in asked[s.slice_id] else 5) if heads.get(s.slice_id) else .06 if found else .3
+            sc *= (1.6 if not column or i not in asked[s.slice_id] else 5) if heads.get(s.slice_id) else 1.6 if printed else .06 if found else .3
         if s.slice_id in other:
             sc *= .4
+        if newest and (years := SOME_YEAR.findall(s.title.split(" > ")[-1]) or SOME_YEAR.findall(u)):  # "2018 report" does not answer for the latest one
+            sc *= min(1.5, max(.3, 1.5 - .3 * (newest - max(map(int, years)))))
         if judged and CITES.match(u):
             sc *= .4  # points to another decision
         if priced and MONEY.search(u):
