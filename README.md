@@ -4,6 +4,8 @@ A search engine for AI agents. It finds the right page, then hands over only the
 
 There are no AI model calls inside it. Everything is done by rules you can read in `engine/`.
 
+**Team ONYX:** Mayank Malik and Avni Balhara
+
 ## The problem
 
 An agent that opens a web page usually gets all of it: tens of thousands of tokens, often out of date, sometimes with hidden text telling the agent what to do. Axiom goes after three of those blockers:

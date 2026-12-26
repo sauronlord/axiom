@@ -1,5 +1,7 @@
 # Axiom: the write-up
 
+**Team ONYX:** Mayank Malik and Avni Balhara
+
 ## What it does
 
 AI agents search the web with tools made for people. They open a page and get everything on it, when they needed one line.
