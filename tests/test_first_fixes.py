@@ -144,3 +144,12 @@ def test_a_service_that_turns_us_away_is_left_alone_for_a_while():
     finally:
         lib.RESTING.clear()
         lib.OWN.clear()
+
+
+def test_the_body_in_charge_is_not_taken_for_the_subject():
+    from engine.facts import key_lines
+    from engine.rank import units
+    p = parse_html("<title>Orr Tower - Wiki</title><h1>Orr Tower</h1><p>Orr Tower is a stone tower on Quill Island, kept by the National Heritage Office of the island for the many people who come.</p>"
+                   "<h2>History</h2><p>It was dedicated on October 28, 1886, before a large crowd.</p><h2>Management</h2><p>The National Heritage Office took it over in 1933 and repaired it.</p>", "https://w.test/wiki/Orr_Tower")
+    lines = [units(s)[1][i] for s, i in key_lines(p, "Orr Tower dedication year National Heritage Office history")]
+    assert any("October 28, 1886" in x for x in lines)
