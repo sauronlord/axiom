@@ -33,6 +33,8 @@ Start the server, then open http://127.0.0.1:8787/demo to ask a question about a
 
 Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, and `bench/probe.py holdout` for pages written after tuning.
 
+Right page first (one product for three roles, and works that others quote): `bench/sources.py`, and `bench/sources.py holdout`.
+
 ## Practice run
 
 `bash practice.sh` asks for your name, team name and contact email (not saved), then plays one of the 20 practice runs. It plays the committed version tagged `engine-stable`, from the `.practice` worktree, on port 8795. It cannot start a final.
@@ -49,9 +51,12 @@ Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, 
 | `engine/safety.py` | Spotting orders aimed at an AI |
 | `engine/rank.py` | Matching, roles, trust |
 | `engine/search.py` | Search providers and result ranking |
+| `engine/works.py` | Finds the original of a cited US ruling, RFC or arXiv paper in its public archive |
 
 ## Known limits
 
+- Originals are looked up only from a formal reference: a US case citation, an RFC number, an arXiv number or a paper's exact title in quotes.
+- Roles are matched to a fixed list of kinds of work. Other roles only add their own words to the search.
 - Pages that need a browser are opened in headless Chromium only when a plain fetch finds almost nothing. That adds a few seconds.
 - PDF tables with multi-row headers can lose the header. Scanned PDFs are reported, not read.
 - The best match is not always first, so agents should look at the top three.

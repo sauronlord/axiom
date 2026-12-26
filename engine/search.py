@@ -12,8 +12,9 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .page import DATE, parse_date, squash
-from .rank import best_sentence, bm25, role_words, trust, words
+from .rank import best_sentence, bm25, role_topic, role_words, trust, words
 from .safety import scrub
+from .works import referenced, titled
 
 log = logging.getLogger("engine")
 READ_SECONDS = 9
@@ -25,10 +26,14 @@ async def tavily(client, query, days):
     """Uses TAVILY_API_KEY, else the signed-in `tvly` program, else Tavily's low no-key allowance."""
     key = os.environ.get("TAVILY_API_KEY")
     if not key and (tvly := shutil.which("tvly")):
-        try:
-            return await signed_in(tvly, query, days)
-        except Exception as e:
-            log.warning("tvly search failed: %s", type(e).__name__)
+        for wait in (.6, 0):  # one retry: a brief refusal is common when several searches run at once
+            try:
+                return await signed_in(tvly, query, days)
+            except Exception as e:
+                log.warning("tvly search failed: %s", type(e).__name__)
+                if isinstance(e, asyncio.TimeoutError):
+                    break
+                await asyncio.sleep(wait)
     head = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
     body = {"query": query[:390], "max_results": 10}
     if days:
@@ -166,6 +171,24 @@ def dedupe(hits):
     return out
 
 
+def maker(url, query):
+    """True when the site carries a name from the question, like github.com for GitHub Actions."""
+    labels = (urlsplit(url).hostname or "").removeprefix("www.").split(".")
+    names = set(re.findall(r"[a-z0-9\-]{3,}", query.lower()))
+    return len(labels) > 1 and labels[-2] in names
+
+
+def same_text(hits):
+    """Drops a page already in the list under another address."""
+    seen, out = set(), []
+    for h in hits:
+        p = h.get("page")
+        k = (urlsplit(h["url"]).hostname, p.title, len(p.text), p.text[:2000]) if p and p.text else id(h)
+        if k not in seen:
+            seen.add(k); out.append(h)
+    return out
+
+
 def family(title):
     """Titles that differ only by year or version belong together."""
     if not re.search(r"\b(?:19|20)\d\d\b|\bv(?:ersion)? ?\d", title, re.I):
@@ -202,8 +225,12 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         asks = [web_search(fetcher.client, query, max_age_days)]
         if role:
             asks.append(web_search(fetcher.client, f"{query} for {role}", max_age_days))
-        lists = await asyncio.gather(*asks)
-        hits = [h for pair in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in pair if h]
+        if topic := role_topic(role):
+            asks.append(web_search(fetcher.client, f"{query} {topic}", max_age_days))
+        paper, *lists = await asyncio.gather(titled(fetcher.client, query), *asks, return_exceptions=True)
+        lists = [l for l in lists if isinstance(l, list)]
+        hits = referenced(query) + (paper if isinstance(paper, list) else [])
+        hits += [h for group in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in group if h]
     hits = dedupe(hits)[:CANDIDATES]
     await read_all(fetcher, hits, account, READ_SECONDS)
 
@@ -214,6 +241,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     await read_all(fetcher, extra, account, 4)
     hits += [h for h in extra if h.get("page")]
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
+    hits = same_text(hits)
     if not hits:
         return []
 
@@ -224,7 +252,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         h["when"] = (p.date if p else None) or h.get("date")
         docs.append([(words(h["name"]), 4), (words(urlsplit(h["url"]).path), 2), (words(p.text if p else h["snippet"])[:20000], 1)])
     rel, fit = bm25(words(query), docs), bm25(role_words(role), docs)
-    top_rel, top_fit = max(rel) or 1, max(fit) or 1
+    label = bm25(role_words(role), [d[:2] for d in docs])  # title and address: what the page is about, not what it mentions
+    top_rel, top_fit, top_label = max(rel) or 1, max(fit) or 1, max(label) or 1
 
     replaced = {}
     for h in hits:
@@ -249,14 +278,22 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         if max_age_days and age is not None and age > max_age_days:
             continue
         t = trust(p) if p else .35
+        if h.get("original") and p:
+            t = max(t, .9)
         score = rel[i] / top_rel + .25 * (1 - i / len(hits)) + .5 * t
         if role:
-            score += .8 * fit[i] / top_fit
+            score += .5 * fit[i] / top_fit + .6 * label[i] / top_label
         if age is not None:
             score += .2 * max(0, 1 - age / 1095)
         elif max_age_days:
             score -= .3
         why = []
+        if not search_url:
+            if h.get("original") and p:
+                score += 1
+                why.append("The original document.")
+            elif maker(h["url"], query):
+                score += .35
         if id(h) in replaced:
             score -= 1.2
             why.append(replaced[id(h)])
