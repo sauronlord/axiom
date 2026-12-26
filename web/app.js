@@ -1,18 +1,14 @@
-// Search, and the states it can be in: idle, loading, done, none, error.
-import { $, calm, copy, el, icon, tabs } from "./dom.js";
+// The search tool, and the states it can be in: idle, loading, done, none, error.
+import { $, NAME, calm, el, icon, tabs } from "./dom.js";
 import { read, showAnswer, showLoading, showMessage, showSavings } from "./answer.js";
 import { clearDocument, jump, showDocument, showExtract } from "./viewer.js";
+import { showSaved } from "./saved.js";
 
-const NAME = "Slice"; // change the product name here
 document.title = NAME;
 document.querySelectorAll("[data-name]").forEach(n => { n.textContent = NAME; });
 
-const EXAMPLES = [
-  ["pdf", "Research PDF", "https://arxiv.org/pdf/1512.03385", "ResNet-152 single-model top-5 error on ImageNet validation"],
-  ["table", "Large table", "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population", "population of Iceland"],
-  ["web", "Pricing page", "https://developers.cloudflare.com/workers/platform/pricing/", "Workers KV keys read on the paid plan"],
-  ["long", "Long standard", "https://www.rfc-editor.org/rfc/rfc6749.html", "maximum lifetime recommended for authorization code"],
-];
+const load = name => fetch(`/demo/assets/${name}.json`).then(r => r.json());
+const EXAMPLES = await load("examples");
 const q = $("q"), url = $("url"), card = $("card"), body = document.body;
 let running = null;
 
@@ -24,11 +20,14 @@ url.addEventListener("input", () => hint(""));
 addEventListener("resize", fit);
 q.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("f").requestSubmit(); } });
 
-$("tries").append(...EXAMPLES.map(([name, label, link, question]) =>
-  el("button", { type: "button", onclick: () => { url.value = link; q.value = question; fit(); hint(""); search(); } }, icon(name), el("span", {}, el("strong", {}, label), el("small", {}, question)))));
+function ask(link, question) { url.value = link; q.value = question; fit(); hint(""); search(); }
+
+for (const group of new Set(EXAMPLES.map(x => x.group)))
+  $("tries").append(el("div", { role: "group", "aria-label": group }, el("h3", {}, group), ...EXAMPLES.filter(x => x.group === group).map(x =>
+    el("button", { type: "button", title: x.question, onclick: () => ask(x.url, x.question) }, icon(x.icon), el("span", {}, x.label)))));
 
 const toSearch = () => { scrollTo({ top: 0, behavior: calm.matches ? "instant" : "smooth" }); q.focus({ preventScroll: true }); q.select(); };
-$("focus").onclick = toSearch;
+$("focus").onclick = $("again").onclick = toSearch;
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) $("kbd").textContent = "Ctrl K";
 addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); toSearch(); }
@@ -53,14 +52,14 @@ async function search(first = false) {
   if (!question) return hint("Type what you want to find in it.", q);
   running?.abort();
   const me = running = new AbortController(), began = Date.now();
-  document.querySelectorAll("#tries button").forEach((b, i) => b.setAttribute("aria-pressed", EXAMPLES[i][2] === link && EXAMPLES[i][3] === question));
+  document.querySelectorAll("#tries button").forEach((b, i) => b.setAttribute("aria-pressed", EXAMPLES[i].url === link && EXAMPLES[i].question === question));
   state("loading");
   $("savings").hidden = true; $("notes").replaceChildren(); showTab(0);
   $("doc").textContent = "Opening document"; $("host").textContent = link.replace(/^https?:\/\//, "");
   $("kind").setAttribute("href", /pdf/i.test(link) ? "#i-pdf" : "#i-web");
   clearDocument();
   const tick = showLoading(card, link, cancel), clock = setInterval(() => tick(Math.round((Date.now() - began) / 1000)), 1000);
-  if (!first && innerWidth < 1000) $("work").scrollIntoView({ behavior: calm.matches ? "instant" : "smooth", block: "start" });
+  if (!first && innerWidth < 1180) $("work").scrollIntoView({ behavior: calm.matches ? "instant" : "smooth", block: "start" });
   try {
     const r = await fetch("/demo/compare", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: link, query: question }), signal: me.signal });
     const d = await r.json();
@@ -87,14 +86,14 @@ function show(d, question) {
   $("t-cut").disabled = !found;
   if (found) {
     state("done");
-    showAnswer(card, d, question, a, () => { showTab(0); jump(); if (innerWidth < 1000) $("viewer").scrollIntoView({ behavior: calm.matches ? "instant" : "smooth" }); });
+    showAnswer(card, d, question, a, () => { showTab(0); jump(); if (innerWidth < 1180) $("viewer").scrollIntoView({ behavior: calm.matches ? "instant" : "smooth" }); });
     showSavings($("savings"), d);
   } else {
     state("none");
     showMessage(card, {
       name: "search", title: d.missing.length ? `This document never mentions ${d.missing.join(" or ")}` : "No answer in this document",
       text: d.missing.length ? "So there is nothing to quote. Check the name, or try a document that covers it." : "None of its lines match your question. Try the words the document itself would use.",
-      acts: [["Change the question", toSearch], ["Show the closest section", () => { jump(target); if (innerWidth < 1000) $("viewer").scrollIntoView(); }]],
+      acts: [["Change the question", toSearch], ["Show the closest section", () => { jump(target); if (innerWidth < 1180) $("viewer").scrollIntoView(); }]],
     });
   }
   $("notes").replaceChildren(...d.warnings.filter(w => !/never mentions/.test(w.detail)).map(w => el("p", {}, icon("alert"), el("span", {}, w.detail))));
@@ -118,20 +117,11 @@ const showTab = tabs(document.querySelector("#viewer .tabs"), t => {
   $("cut").hidden = !cut; document.querySelector(".desk").hidden = cut;
 });
 
-// ---------- API examples, written for wherever this page is served from ----------
-const CALLS = {
-  "/find": { query: "Cloudflare Workers paid plan", role: "finance", freshness: null },
-  "/inspect": { url: EXAMPLES[2][2], query: EXAMPLES[2][3] },
-  "/open": { url: EXAMPLES[2][2], slice_id: "from /inspect" },
-};
-$("calls").append(...Object.keys(CALLS).map((k, i) => el("button", { role: "tab", type: "button", "aria-selected": !i, "aria-controls": "curl", tabIndex: i ? -1 : 0 }, k)));
-tabs($("calls"), t => {
-  const data = JSON.stringify({ contract: "agent-search/1", ...CALLS[t.textContent] }, null, 2);
-  $("curl").textContent = `curl ${location.origin}${t.textContent} \\\n  -H 'content-type: application/json' \\\n  -d '${data}'`;
-})(0);
-$("copycode").onclick = () => copy($("copycode"), $("curl").textContent);
-
 // Opens on a real result, fetched live like any other search.
-[url.value, q.value] = EXAMPLES[0].slice(2);
+[url.value, q.value] = [EXAMPLES[0].url, EXAMPLES[0].question];
 fit();
 search(true);
+
+// The rest of the page shows a saved run, made by bench/showcase.py.
+load("run").then(run => showSaved(run, (link, question) => { scrollTo({ top: 0, behavior: calm.matches ? "instant" : "smooth" }); ask(link, question); }))
+  .catch(() => document.querySelectorAll("nav").forEach(n => n.remove()));

@@ -1,0 +1,14 @@
+[
+  {"group": "Research papers", "icon": "pdf", "label": "ResNet-152 error rate", "url": "https://arxiv.org/pdf/1512.03385", "question": "ResNet-152 single-model top-5 error on ImageNet validation", "must": "4.49"},
+  {"group": "Research papers", "icon": "pdf", "label": "Adam default settings", "url": "https://arxiv.org/pdf/1412.6980", "question": "good default settings for Adam step size", "must": "0.001"},
+  {"group": "Large tables", "icon": "table", "label": "Population of Iceland", "url": "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population", "question": "population of Iceland", "must": "Iceland"},
+  {"group": "Large tables", "icon": "table", "label": "Shenzhen Metro stations", "url": "https://en.wikipedia.org/wiki/List_of_metro_systems", "question": "Shenzhen Metro number of stations", "must": "Shenzhen Metro"},
+  {"group": "Pricing pages", "icon": "price", "label": "Workers KV reads", "url": "https://developers.cloudflare.com/workers/platform/pricing/", "question": "Workers KV keys read on the paid plan", "must": "$0.50/million"},
+  {"group": "Pricing pages", "icon": "price", "label": "Supabase 2XL compute", "url": "https://supabase.com/docs/guides/platform/compute-and-disk", "question": "2XL compute hourly price", "must": "$0.562"},
+  {"group": "Laws", "icon": "law", "label": "Fair use, fourth factor", "url": "https://www.law.cornell.edu/uscode/text/17/107", "question": "factors to determine fair use effect upon potential market", "must": "potential market"},
+  {"group": "Laws", "icon": "law", "label": "Copyright in a joint work", "url": "https://www.law.cornell.edu/uscode/text/17/302", "question": "how long does copyright in a joint work last after the last surviving author", "must": "70 years after"},
+  {"group": "Technical standards", "icon": "long", "label": "OAuth code lifetime", "url": "https://www.rfc-editor.org/rfc/rfc6749.html", "question": "maximum lifetime recommended for authorization code", "must": "10 minutes"},
+  {"group": "Technical standards", "icon": "long", "label": "Is PUT idempotent", "url": "https://www.rfc-editor.org/rfc/rfc9110.html", "question": "is the PUT method idempotent", "must": "PUT"},
+  {"group": "Documentation", "icon": "web", "label": "nginx read timeout", "url": "https://nginx.org/en/docs/http/ngx_http_proxy_module.html", "question": "default value of proxy_read_timeout", "must": "60s"},
+  {"group": "Documentation", "icon": "web", "label": "Python 3.13 end of life", "url": "https://devguide.python.org/versions/", "question": "Python 3.13 end of life", "must": "2029-10"}
+]

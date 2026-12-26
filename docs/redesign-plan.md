@@ -20,3 +20,7 @@
 - Token counts are labelled as estimates and always include the outline step.
 
 **From the references (principles only):** Linear for hierarchy and restraint, Raycast for the compact command-style search, Perplexity for question, answer, source order, Vercel for precise borders and type, SaaSFrame for state patterns.
+
+## Second pass: closer to Linear
+
+The light version is tagged `slice-v2-light`. The page is now dark, with hairline borders, two-tone headings and joined panels. The first screen is a working app window: examples in a sidebar, search along the top, answer and document below. The layout language follows linear.app; its logo, fonts, code, words and images are not used. Everything below the tool is drawn from `web/run.json`, a real saved run.

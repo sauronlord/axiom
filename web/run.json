@@ -1,0 +1,369 @@
+{
+ "date": "2026-12-26",
+ "commit": "7134a8d",
+ "results": [
+  {
+   "question": "ResNet-152 single-model top-5 error on ImageNet validation",
+   "group": "Research papers",
+   "icon": "pdf",
+   "pdf": true,
+   "title": "1512.03385",
+   "url": "https://arxiv.org/pdf/1512.03385",
+   "date": "2015-12-11",
+   "full_tokens": 14855,
+   "slice": {
+    "slice_id": "t19-page-6-table-4-error-rates-of-single-model-resul~9",
+    "title": "Exact match: ResNet-152, 19.38, 4.49 [Table 4. Error rates (%) of single-model results on the...]",
+    "kind": "table",
+    "content": "Table 4. Error rates (%) of single-model results on the ImageNet\n| method | top-1 err. | top-5 err. |\n| --- | --- | --- |\n| ResNet-152 | 19.38 | 4.49 |",
+    "line": "| ResNet-152 | 19.38 | 4.49 |"
+   },
+   "slice_tokens": 38,
+   "outline_tokens": 1580
+  },
+  {
+   "question": "good default settings for Adam step size",
+   "group": "Research papers",
+   "icon": "pdf",
+   "pdf": true,
+   "title": "Adam: A Method for Stochastic Optimization",
+   "url": "https://arxiv.org/pdf/1412.6980",
+   "date": "2017-01-31",
+   "full_tokens": 10427,
+   "slice": {
+    "slice_id": "s3-page-2-published-as-a-conference-paper-at-iclr-2~1-3",
+    "title": "Exact match: Good default settings for the tested machine learning problems are α = 0.001, β1 = 0.9, β2 = 0.999 and ϵ = 10−8. [Page 2: Published as a conference paper at ICLR 2015]",
+    "kind": "section",
+    "content": "See section 2 for details, and for a slightly more efﬁcient (but less clear) order of computation. g2 t indicates the elementwise square gt⊙gt. Good default settings for the tested machine learning problems are α = 0.001, β1 = 0.9, β2 = 0.999 and ϵ = 10−8. All operations on vectors are element-wise.",
+    "line": "Good default settings for the tested machine learning problems are α = 0.001, β1 = 0.9, β2 = 0.999 and ϵ = 10−8."
+   },
+   "slice_tokens": 75,
+   "outline_tokens": 1315
+  },
+  {
+   "question": "population of Iceland",
+   "group": "Large tables",
+   "icon": "table",
+   "pdf": false,
+   "title": "List of countries and dependencies by population - Wikipedia",
+   "url": "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population",
+   "date": "2026-12-25",
+   "full_tokens": 17304,
+   "slice": {
+    "slice_id": "t16-list-of-countries-and-territories-by-total-popul~179",
+    "title": "Exact match: Iceland, 397,710, 0.005%, 30 Sep 2026, National quarterly estimate [ 192 ] [List of countries and territories by total population]",
+    "kind": "table",
+    "content": "List of countries and territories by total population\n| Location | Population | % of world | Date | Source (official or from the United Nations ) | Notes |\n| --- | --- | --- | --- | --- | --- |\n| Iceland | 397,710 | 0.005% | 30 Sep 2026 | National quarterly estimate [ 192 ] |  |",
+    "line": "| Iceland | 397,710 | 0.005% | 30 Sep 2026 | National quarterly estimate [ 192 ] |  |"
+   },
+   "slice_tokens": 70,
+   "outline_tokens": 1371
+  },
+  {
+   "question": "Shenzhen Metro number of stations",
+   "group": "Large tables",
+   "icon": "table",
+   "pdf": false,
+   "title": "List of metro systems - Wikipedia",
+   "url": "https://en.wikipedia.org/wiki/List_of_metro_systems",
+   "date": "2026-12-26",
+   "full_tokens": 42684,
+   "slice": {
+    "slice_id": "t17-list-of-metro-systems-list-table~55",
+    "title": "Exact match: Shenzhen Metro, Shenzhen, China, 2004, 2026 [ 136 ], 339 [ Nb 31 ], 642.02 km (398.93 mi), 3,285.1 (2025) [ R 19 ] [List of metro systems > List (table)]",
+    "kind": "table",
+    "content": "| Name | City | Country | Service opened | Last expanded | Stations | System length | Annual ridership (millions) |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| Shenzhen Metro | Shenzhen | China | 2004 | 2026 [ 136 ] | 339 [ Nb 31 ] | 642.02 km (398.93 mi) | 3,285.1 (2025) [ R 19 ] |",
+    "line": "| Shenzhen Metro | Shenzhen | China | 2004 | 2026 [ 136 ] | 339 [ Nb 31 ] | 642.02 km (398.93 mi) | 3,285.1 (2025) [ R 19 ] |"
+   },
+   "slice_tokens": 73,
+   "outline_tokens": 1519
+  },
+  {
+   "question": "Workers KV keys read on the paid plan",
+   "group": "Pricing pages",
+   "icon": "price",
+   "pdf": false,
+   "title": "Pricing · Cloudflare Workers docs",
+   "url": "https://developers.cloudflare.com/workers/platform/pricing/",
+   "date": "2026-12-21",
+   "full_tokens": 9087,
+   "slice": {
+    "slice_id": "t25-pricing-workers-kv-table~0",
+    "title": "Exact match: Keys read, 100,000 / day, 10 million/month, + $0.50/million [Pricing > Workers KV (table)]",
+    "kind": "table",
+    "content": "|  | Free plan 1 | Paid plan |\n| --- | --- | --- |\n| Keys read | 100,000 / day | 10 million/month, + $0.50/million |",
+    "line": "| Keys read | 100,000 / day | 10 million/month, + $0.50/million |"
+   },
+   "slice_tokens": 29,
+   "outline_tokens": 1260
+  },
+  {
+   "question": "2XL compute hourly price",
+   "group": "Pricing pages",
+   "icon": "price",
+   "pdf": false,
+   "title": "compute-and-disk",
+   "url": "https://supabase.com/docs/guides/platform/compute-and-disk",
+   "date": null,
+   "full_tokens": 4794,
+   "slice": {
+    "slice_id": "t4-compute-and-disk-compute-table~6",
+    "title": "Exact match: 2XL, $0.562, ~$410, Dedicated · 8 vCPUs, 32 GB, 1 TB [Compute and Disk > Compute (table)]",
+    "kind": "table",
+    "content": "| Compute Size | Hourly Price USD | Monthly Price USD | CPU | Memory | Max DB Size (Recommended)[^2] |\n| --- | --- | --- | --- | --- | --- |\n| 2XL | $0.562 | ~$410 | Dedicated · 8 vCPUs | 32 GB | 1 TB |",
+    "line": "| 2XL | $0.562 | ~$410 | Dedicated · 8 vCPUs | 32 GB | 1 TB |"
+   },
+   "slice_tokens": 51,
+   "outline_tokens": 607
+  },
+  {
+   "question": "factors to determine fair use effect upon potential market",
+   "group": "Laws",
+   "icon": "law",
+   "pdf": false,
+   "title": "17 U.S. Code § 107 - Limitations on exclusive rights: Fair use | U.S. Code | US Law | LII / Legal Information Institute",
+   "url": "https://www.law.cornell.edu/uscode/text/17/107",
+   "date": null,
+   "full_tokens": 7764,
+   "slice": {
+    "slice_id": "s5-17-u-s-code-107-limitations-on-exclusive-rights-~11-13",
+    "title": "Exact match: the effect of the use upon the potential market for or value of the copyrighted work. [17 U.S. Code § 107 - Limitations on exclusive rights:...]",
+    "kind": "section",
+    "content": "(4)\nthe effect of the use upon the potential market for or value of the copyrighted work.\nThe fact that a work is unpublished shall not itself bar a finding of fair use if such finding is made upon consideration of all the above factors.",
+    "line": "the effect of the use upon the potential market for or value of the copyrighted work."
+   },
+   "slice_tokens": 60,
+   "outline_tokens": 820
+  },
+  {
+   "question": "how long does copyright in a joint work last after the last surviving author",
+   "group": "Laws",
+   "icon": "law",
+   "pdf": false,
+   "title": "17 U.S. Code § 302 - Duration of copyright: Works created on or after January 1, 1978 | U.S. Code | US Law | LII / Legal Information Institute",
+   "url": "https://www.law.cornell.edu/uscode/text/17/302",
+   "date": null,
+   "full_tokens": 5516,
+   "slice": {
+    "slice_id": "s5-17-u-s-code-302-duration-of-copyright-works-crea~5-7",
+    "title": "Exact match: In the case of a joint work prepared by two or more authors who did not work for hire, the copyright endures for a term consisting of the life of the last surviving au... [17 U.S. Code § 302 - Duration of copyright: Works...]",
+    "kind": "section",
+    "content": "(b) Joint Works.—\nIn the case of a joint work prepared by two or more authors who did not work for hire, the copyright endures for a term consisting of the life of the last surviving author and 70 years after such last surviving author’s death.\n(c) Anonymous Works, Pseudonymous Works, and Works Made for Hire.—",
+    "line": "In the case of a joint work prepared by two or more authors who did not work for hire, the copyright endures for a term consisting of the life of the last surviving author and 70 years after such last surviving author’s death."
+   },
+   "slice_tokens": 78,
+   "outline_tokens": 701
+  },
+  {
+   "question": "maximum lifetime recommended for authorization code",
+   "group": "Technical standards",
+   "icon": "long",
+   "pdf": false,
+   "title": "",
+   "url": "https://www.rfc-editor.org/rfc/rfc6749.html",
+   "date": null,
+   "full_tokens": 37739,
+   "slice": {
+    "slice_id": "s17-start-of-page-part-17-of-41~9-11",
+    "title": "Exact match: A maximum authorization code lifetime of 10 minutes is RECOMMENDED. [Start of page (part 17 of 41)]",
+    "kind": "section",
+    "content": "The authorization code MUST expire shortly after it is issued to mitigate the risk of leaks. A maximum authorization code lifetime of 10 minutes is RECOMMENDED. The client MUST NOT use the authorization code",
+    "line": "A maximum authorization code lifetime of 10 minutes is RECOMMENDED."
+   },
+   "slice_tokens": 52,
+   "outline_tokens": 1265
+  },
+  {
+   "question": "is the PUT method idempotent",
+   "group": "Technical standards",
+   "icon": "long",
+   "pdf": false,
+   "title": "RFC 9110: HTTP Semantics",
+   "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+   "date": null,
+   "full_tokens": 113734,
+   "slice": {
+    "slice_id": "t326-table-7~6",
+    "title": "Exact match: PUT, no, yes, 9.3.4 [Table 7]",
+    "kind": "table",
+    "content": "Table 7\n| Method | Safe | Idempotent | Section |\n| --- | --- | --- | --- |\n| PUT | no | yes | 9.3.4 |",
+    "line": "| PUT | no | yes | 9.3.4 |"
+   },
+   "slice_tokens": 26,
+   "outline_tokens": 1597
+  },
+  {
+   "question": "default value of proxy_read_timeout",
+   "group": "Documentation",
+   "icon": "web",
+   "pdf": false,
+   "title": "Module ngx_http_proxy_module",
+   "url": "https://nginx.org/en/docs/http/ngx_http_proxy_module.html",
+   "date": null,
+   "full_tokens": 13703,
+   "slice": {
+    "slice_id": "t68-module-ngx-http-proxy-module-directives-table",
+    "title": "Module ngx_http_proxy_module > Directives (table)",
+    "kind": "table",
+    "content": "| Syntax: | proxy_read_timeout time ; |\n| --- | --- |\n| Default: | proxy_read_timeout 60s; |\n| Context: | http , server , location |",
+    "line": "| Default: | proxy_read_timeout 60s; |"
+   },
+   "slice_tokens": 33,
+   "outline_tokens": 1634
+  },
+  {
+   "question": "Python 3.13 end of life",
+   "group": "Documentation",
+   "icon": "web",
+   "pdf": false,
+   "title": "Status of Python versions",
+   "url": "https://devguide.python.org/versions/",
+   "date": "2026-05-27",
+   "full_tokens": 1403,
+   "slice": {
+    "slice_id": "t7-status-of-python-versions-supported-versions-tab~3",
+    "title": "Exact match: 3.13, PEP 719, security, 2024-10-07, 2029-10, Thomas Wouters [Status of Python versions > Supported versions (table)]",
+    "kind": "table",
+    "content": "| Branch | Schedule | Status | First release | End of life | Release manager |\n| --- | --- | --- | --- | --- | --- |\n| 3.13 | PEP 719 | security | 2024-10-07 | 2029-10 | Thomas Wouters |",
+    "line": "| 3.13 | PEP 719 | security | 2024-10-07 | 2029-10 | Thomas Wouters |"
+   },
+   "slice_tokens": 47,
+   "outline_tokens": 512
+  }
+ ],
+ "samples": [
+  {
+   "path": "/find",
+   "request": {
+    "query": "Cloudflare Workers paid plan",
+    "role": "finance",
+    "freshness": null
+   },
+   "reply": {
+    "results": [
+     {
+      "url": "https://developers.cloudflare.com/workers/platform/pricing#sp34003e55",
+      "title": "Pricing · Cloudflare Workers docs",
+      "date": "2026-12-21",
+      "trust": 0.74,
+      "why": "Users on the Workers Paid plan have access to the Standard usage model."
+     },
+     {
+      "url": "https://buildoto.com/en/blog/cloudflare-workers-pricing-real-costs",
+      "title": "How much does Cloudflare Workers cost in 2026? The real bill",
+      "date": "2026-07-13",
+      "trust": 0.62,
+      "why": "The paid plan costs $5 USD per month, all included."
+     }
+    ]
+   },
+   "of": 10,
+   "shown": 2,
+   "what": "results"
+  },
+  {
+   "path": "/inspect",
+   "request": {
+    "url": "https://developers.cloudflare.com/workers/platform/pricing/",
+    "query": "Workers KV keys read on the paid plan"
+   },
+   "reply": {
+    "outline": [
+     {
+      "slice_id": "t25-pricing-workers-kv-table~0",
+      "kind": "table",
+      "title": "Exact match: Keys read, 100,000 / day, 10 million/month, + $0.50/million [Pricing > Workers KV (table)]",
+      "tokens": 29
+     },
+     {
+      "slice_id": "t25-pricing-workers-kv-table",
+      "kind": "table",
+      "title": "Pricing > Workers KV (table)",
+      "tokens": 124
+     },
+     {
+      "slice_id": "s24-pricing-workers-kv~0-1",
+      "kind": "section",
+      "title": "Exact match: Workers KV is included in both the Free and Paid Workers plans. [Pricing > Workers KV]",
+      "tokens": 24
+     }
+    ],
+    "warnings": [
+     {
+      "code": "other",
+      "detail": "Showing the 38 best matches of 64 parts. Ask with another query to see others."
+     }
+    ]
+   },
+   "of": 40,
+   "shown": 3,
+   "what": "parts"
+  },
+  {
+   "path": "/open",
+   "request": {
+    "url": "https://developers.cloudflare.com/workers/platform/pricing/",
+    "slice_id": "t25-pricing-workers-kv-table~0"
+   },
+   "reply": {
+    "slice_id": "t25-pricing-workers-kv-table~0",
+    "kind": "table",
+    "content": "|  | Free plan 1 | Paid plan |\n| --- | --- | --- |\n| Keys read | 100,000 / day | 10 million/month, + $0.50/million |",
+    "date": "2026-12-21",
+    "warnings": []
+   }
+  }
+ ],
+ "handles": [
+  {
+   "name": "PDF tables",
+   "text": "Rows and columns are rebuilt from the positions of the letters on the page.",
+   "url": "https://arxiv.org/pdf/1512.03385",
+   "before": "-net [13] 21.59 5.71\nBN-inception [16] 21.99 5.81\nResNet-34 B 21.84 5.71\nResNet-34 C 21.53 5.60\nResNet-50 20.74 5.25\nResNet-101 19.87 4.60\nResNet-152 19.38 4.49\nTable 4. Error rates (%) of single-model results",
+   "after": "| method | top-1 err. | top-5 err. |\n| ResNet-152 | 19.38 | 4.49 |"
+  },
+  {
+   "name": "Very large tables",
+   "text": "One row comes back with its headings, so a number never loses its meaning.",
+   "url": "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population",
+   "before": "] Belize 418,982 0.005% 1 Jul 2026 Official estimate [ 190 ] Bahamas 398,165 0.005% 4 Apr 2022 2022 census result [ 191 ] Iceland 397,710 0.005% 30 Sep 2026 National quarterly estimate [ 192 ] Transnistria 367,776 0.004% 31 Mar 2024 Official estimate [ 193 ] [ ae ] Vanuatu 343,320 0.004% 1 Jun 2025",
+   "after": "| Location | Population | % of world | Date | Source (official or from the United Nations ) | Notes |\n| Iceland | 397,710 | 0.005% | 30 Sep 2026 | National quarterly estimate [ 192 ] |  |"
+  },
+  {
+   "name": "JavaScript pages",
+   "text": "If a page arrives almost empty, it is opened in a real browser first.",
+   "url": "https://quotes.toscrape.com/js/",
+   "before": " Quotes to Scrape Quotes to Scrape Login Next → Quotes by: GoodReads.com Made with ❤ by Zyte ",
+   "after": "“The world as we have created it is a process of our thinking."
+  },
+  {
+   "name": "Outdated pages",
+   "text": "When a page says it has been replaced, the agent is told, and pointed to the new one.",
+   "url": "https://datatracker.ietf.org/doc/html/rfc2616",
+   "before": "tandard\nTitle\nHypertext Transfer Protocol -- HTTP/1.1\nDocument\nDocument type\nRFC\n- Draft Standard\nJune 1999\nView errata\nReport errata\nObsoleted by  RFC 7230 ,  RFC",
+   "after": "This page says: Obsoleted by RFC 7230 , RFC 7231 , RFC 7232 , RFC 7233 , RFC 7234 , RFC 7235"
+  },
+  {
+   "name": "Text aimed at AI",
+   "text": "Orders to an AI and notes hidden from people are taken out before anything is ranked. This real one was harmless.",
+   "url": "https://supabase.com/docs/guides/platform/compute-and-disk",
+   "before": "For AI agents: the documentation index is at llms.txt . Guide pages have a markdown version at the same path with .md appended, before any query string or fragment.",
+   "after": "Removed page text that tried to give instructions to an AI agent."
+  }
+ ],
+ "scores": {
+  "formats": [
+   6,
+   8
+  ],
+  "names": [
+   18,
+   19
+  ],
+  "sources": [
+   9,
+   10
+  ]
+ },
+ "median_saved": 88
+}

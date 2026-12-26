@@ -256,7 +256,7 @@ def test_demo_files_are_served_from_this_machine_only(api):
         page = c.get("/demo").text
         files = set(re.findall(r'(?:href|src)="(/demo/assets/[^"]+)"', page))
         assert len(files) >= 4 and all(c.get(f).status_code == 200 for f in files)
-        css, js = c.get("/demo/assets/style.css").text, "".join(c.get(f"/demo/assets/{f}.js").text for f in ("app", "answer", "viewer", "dom"))
+        css, js = c.get("/demo/assets/style.css").text, "".join(c.get(f"/demo/assets/{f}.js").text for f in ("app", "answer", "viewer", "saved", "dom"))
         assert not re.search(r'(?:href|src)="https?:|url\(["\']?https?:', page + css)
         assert "innerHTML" not in js and "insertAdjacentHTML" not in js  # page text is untrusted
         assert c.get("/demo/assets/../server.py").status_code == 404 and c.get("/demo/assets/%2e%2e/server.py").status_code == 404
@@ -286,3 +286,13 @@ def test_inspect_says_when_the_named_thing_is_not_there(api, site):
     ask = lambda q: api("/inspect", url=site + "/long", query=q)
     assert not any("never mentions" in w["detail"] for w in ask("upload limit")["warnings"])
     assert any("never mentions \"QX-900\"" in w["detail"] for w in ask("upload limit of the QX-900")["warnings"])
+
+
+def test_saved_run_matches_the_examples_on_the_page():
+    import json, os
+    web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+    examples, run = (json.load(open(os.path.join(web, f))) for f in ("examples.json", "run.json"))
+    assert [e["question"] for e in examples] == [r["question"] for r in run["results"]]
+    assert all(e["must"] in r["slice"]["line"] and r["slice_tokens"] + r["outline_tokens"] < r["full_tokens"] for e, r in zip(examples, run["results"]))
+    assert [s["path"] for s in run["samples"]] == ["/find", "/inspect", "/open"] and len(run["handles"]) == 5
+    assert all(0 < a <= b for a, b in run["scores"].values())

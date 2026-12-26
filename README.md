@@ -35,6 +35,10 @@ Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, 
 
 Right page first (one product for three roles, and works that others quote): `bench/sources.py`, and `bench/sources.py holdout`.
 
+## The saved run on the demo page
+
+`.venv/bin/python bench/showcase.py` re-runs every example in `web/examples.json`, checks each answer against its source and rewrites `web/run.json`.
+
 ## Practice run
 
 `bash practice.sh` asks for your name, team name and contact email (not saved), then plays one of the 20 practice runs. It plays the committed version tagged `engine-stable`, from the `.practice` worktree, on port 8795. It cannot start a final.
@@ -44,7 +48,7 @@ Right page first (one product for three roles, and works that others quote): `be
 | File | Job |
 | --- | --- |
 | `server.py` | The three endpoints, limits and errors, and the demo |
-| `web/` | The demo page: `app.js` (search and states), `answer.js` (answer card), `viewer.js` (document), `dom.js` (helpers). No build step. Geist font, OFL licence |
+| `web/` | The demo page: `app.js` (search and states), `answer.js` (answer), `viewer.js` (document), `saved.js` (sections below), `dom.js` (helpers and the product name, `NAME`), `examples.json`, `run.json`. No build step. Geist font, OFL licence |
 | `engine/fetch.py` | Fetching, sign-in, private-address blocking |
 | `engine/browser.py` | Headless browser for script-built pages |
 | `engine/page.py` | Slicing, dates, hidden text, outdated notices |
@@ -55,6 +59,7 @@ Right page first (one product for three roles, and works that others quote): `be
 
 ## Known limits
 
+- Banners such as "this version is no longer supported" in software docs are not recognised as outdated yet.
 - Originals are looked up only from a formal reference: a US case citation, an RFC number, an arXiv number or a paper's exact title in quotes.
 - Roles are matched to a fixed list of kinds of work. Other roles only add their own words to the search.
 - Pages that need a browser are opened in headless Chromium only when a plain fetch finds almost nothing. That adds a few seconds.

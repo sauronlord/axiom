@@ -1,5 +1,5 @@
 // The answer card: what was found, where it came from and what it cost.
-import { bare, cells, copy, el, icon, num, tidy } from "./dom.js";
+import { NAME, bare, cells, copy, el, icon, num, tidy } from "./dom.js";
 
 const stems = t => (t.toLowerCase().match(/[\p{L}\p{N}]+(?:-\p{N}+)?/gu) || []).filter(x => x.length > 2).map(x => x.slice(0, 5));
 
@@ -17,7 +17,10 @@ export function read(d, question) {
   const score = head.map((h, i) => named && i ? stems(h).filter(x => want.has(x)).length : 0), top = Math.max(...score);
   const best = top && score.filter(x => x === top).length === 1 ? score.indexOf(top) : -1;
   const filled = row.map((v, i) => ({ i, v: tidy(v), h: named ? tidy(head[i] || "") : "" })).filter(c => c.v && c.v !== "-");
-  const key = filled.find(c => /\p{L}/u.test(c.v)) || filled[0], hit = filled.find(c => c.i === best);
+  // The row is named by its first cell when the question mentions it, else by its first cell with words
+  const key = filled[0]?.v.length > 1 && bare(question).includes(bare(filled[0].v)) ? filled[0] : filled.find(c => /\p{L}/u.test(c.v)) || filled[0], hit = filled.find(c => c.i === best);
+  // "Default: | 60s" is a label and its value, not a table with headings
+  if (filled.length === 2 && /:$/.test(filled[0].v)) return { line, place, value: filled[1].v, name: filled[0].v.slice(0, -1), label: "", facts: [] };
   if (hit && hit !== key) return { line, place, value: hit.v, label: hit.h, name: key?.v, facts: filled.filter(c => c !== hit && c !== key) };
   return { line, place, name: key?.v, facts: filled.filter(c => c !== key), whole: true };
 }
@@ -42,7 +45,7 @@ export function showAnswer(card, d, question, a, onShow) {
       ? el("div", { class: "found" }, el("p", { class: "about" }, a.name, a.label && el("span", {}, a.label)), el("p", { class: a.value.length > 14 ? "value mid" : "value big" }, mark(a.value)), a.facts.length ? facts(a.facts) : null)
       : el("div", { class: "found" }, el("p", { class: long > 260 ? "value tiny" : long > 120 ? "value small" : "value" }, mark(a.value)));
   const date = d.date && new Date(d.date).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const text = [a.whole ? [a.name, ...a.facts.map(c => `${c.h || "Value"}: ${c.v}`)].join("\n") : a.name ? `${a.name}, ${a.label}: ${a.value}` : a.value, `Source: ${a.place}, ${d.url}`].join("\n");
+  const text = [a.whole ? [a.name, ...a.facts.map(c => `${c.h || "Value"}: ${c.v}`)].join("\n") : a.name ? `${[a.name, a.label].filter(Boolean).join(", ")}: ${a.value}` : a.value, `Source: ${a.place}, ${d.url}`].join("\n");
   const button = el("button", { class: "btn", type: "button", id: "copy", onclick: () => copy(button, text) }, icon("copy"), el("span", {}, "Copy with source"));
   card.replaceChildren(
     el("h2", { class: "asked" }, question),
@@ -60,7 +63,7 @@ export function showSavings(box, d) {
     el("div", { class: "track" }, ...parts.map(([cls, n]) => { const i = el("i", { class: cls }); i.style.setProperty("--w", 100 * n / max + "%"); return i; })));
   box.replaceChildren(
     el("div", { class: "headline" }, el("strong", {}, less > 0 ? `${less}%` : "0%"), el("p", {}, less > 0 ? "fewer tokens than reading the whole document" : "saved. This document is short enough to read whole.", el("small", {}, "Estimated"))),
-    el("div", { class: "bars" }, bar("Whole document", d.full_tokens, ["whole", d.full_tokens]), bar("With Slice", all, ["outline", d.outline_tokens], ["piece", d.slice_tokens])),
+    el("div", { class: "bars" }, bar("Whole document", d.full_tokens, ["whole", d.full_tokens]), bar(`With ${NAME}`, all, ["outline", d.outline_tokens], ["piece", d.slice_tokens])),
     el("ul", { class: "legend" }, el("li", { class: "outline" }, `Outline ${num(d.outline_tokens)}`), el("li", { class: "piece" }, `Answer ${num(d.slice_tokens)}`)));
   box.hidden = false;
 }

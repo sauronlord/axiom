@@ -1,3 +1,5 @@
+export const NAME = "Slice"; // the product name, used everywhere on the page
+
 // Small helpers. Page text only ever goes in through textContent, never as HTML.
 export const $ = id => document.getElementById(id);
 export const num = n => n.toLocaleString("en-US");
@@ -50,4 +52,4 @@ export function tabs(list, pick) {
 
 export const cells = line => line.replace(/^\| ?| ?\|$/g, "").split(/ ?(?<!\\)\| ?/).map(c => c.replaceAll("\\|", "|").trim());
 export const bare = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-export const tidy = t => t.replace(/\s*\[ ?(?:\d+|[a-z]{1,2}) ?\]/g, "").replace(/ \)/g, ")").trim();
+export const tidy = t => t.replace(/\s*\[ ?(?:\d+|[a-z]{1,2}|(?:Nb|R|Note) \d+) ?\]/g, "").replace(/\[\^\d+\]/g, "").replace(/ \)/g, ")").trim();
