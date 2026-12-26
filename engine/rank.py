@@ -164,6 +164,13 @@ def cut(s, first, last=None, picks=None):
     return Slice(f"{s.slice_id}~{first}-{last}", s.kind, s.title, text)
 
 
+def short_name(title, most=60):
+    if len(title) <= most:
+        return title
+    last = title.rsplit(" > ", 1)[-1]
+    return last if len(last) <= most else last[:most - 3].rsplit(" ", 1)[0] + "..."
+
+
 def passages(page, query, scored, most=2):
     out, used = [], set()
     top = scored[0][0] if scored else 0
@@ -184,7 +191,7 @@ def passages(page, query, scored, most=2):
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
         if p.tokens < .8 * s.tokens:
             name = name if len(name) <= 170 else name[:167] + "..."
-            p.title = f"Exact match: {name} [{s.title[-60:]}]"
+            p.title = f"Exact match: {name} [{short_name(s.title)}]"
             out.append(p)
     return out
 

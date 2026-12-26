@@ -163,3 +163,10 @@ def test_row_named_in_the_question_wins():
     p = page(f"<h2>World population</h2><p>World population figures, 1950 to 2017. {FILL}</p><h2>Past population</h2>"
              f"<table><tr><th>Year</th><th>World</th></tr>{rows}</table>")
     assert "| 1950 | 50," in first(p, "world population in 1950").content
+
+
+def test_long_section_names_are_shortened_at_a_word():
+    from engine.rank import short_name
+    t = "Page 6 > Table 4. Error rates (%) of single-model results on the ImageNet validation set"
+    assert short_name(t) == "Table 4. Error rates (%) of single-model results on the..."
+    assert short_name("Limits > Uploads") == "Limits > Uploads"
