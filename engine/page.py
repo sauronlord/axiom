@@ -1,9 +1,9 @@
 """Turns a page into small addressable slices, without its hidden text."""
+import asyncio
 import datetime as dt
 import io
 import json
 import logging
-import os
 import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
@@ -765,7 +765,7 @@ def pdf_page(pages, url, title):
 
 
 def read_pages(data, first, last):
-    """Plain text keeps reading order; layout text keeps table columns. Runs in a worker for long files."""
+    """Plain text keeps reading order; layout text keeps table columns. Runs in a helper process."""
     from pypdf import PdfReader
     logging.disable(logging.CRITICAL)
     pages = PdfReader(io.BytesIO(data)).pages
@@ -783,37 +783,47 @@ def read_pages(data, first, last):
     return out
 
 
-POOL = None
+PART = 16  # pages of a PDF read in one go
 
 
-def read_long(data, n, seconds):
-    """Shares a long PDF between processes. Returns what was read in time, in page order."""
-    global POOL
-    from concurrent.futures import ProcessPoolExecutor, wait
-
-    from .workers import leave_with
-    if POOL is None:
-        POOL = ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 4) // 2)), initializer=leave_with, initargs=(os.getpid(),))
-    jobs = [POOL.submit(read_pages, data, a, min(n, a + 16)) for a in range(0, n, 16)]
-    done, late = wait(jobs, timeout=seconds)
-    for j in late:
-        j.cancel()
-    return [p for k, j in enumerate(jobs) for p in (j.result() if j in done and not j.exception() else [("", "")] * (min(n, k * 16 + 16) - k * 16))]
-
-
-def parse_pdf(data, url, seconds=11):
+def look_at_pdf(data):
+    """(number of pages, title, day it was changed or None)"""
     from pypdf import PdfReader
     logging.getLogger("pypdf").setLevel(logging.CRITICAL)
     r = PdfReader(io.BytesIO(data))
-    n = len(r.pages)
-    pages = read_pages(data, 0, n) if n <= 40 else read_long(data, n, seconds)
-    page = pdf_page(pages, url, squash(clean(str((r.metadata or {}).get("/Title") or ""))) or url.rsplit("/", 1)[-1])
+    n, about = len(r.pages), r.metadata or {}
+    m = re.search(r"D:(\d{4})(\d\d)(\d\d)", str(about.get("/ModDate") or ""))
+    return n, squash(clean(str(about.get("/Title") or ""))), parse_date("-".join(m.groups())) if m else None
+
+
+def build_pdf(pages, url, title, changed):
+    page = pdf_page(pages, url, title or url.rsplit("/", 1)[-1])
     missed = sum(not p.strip() for p, _ in pages)
     if len(squash(page.raw)) < 20:
         page.warn("partial", "This PDF has no readable text. It may be a scan.")
-    elif missed > max(3, n * .1):
-        page.warn("partial", f"{missed} of {n} pages could not be read in time or hold no text.")
-    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.raw)[:20000])
-    if not page.date and (m := re.search(r"D:(\d{4})(\d\d)(\d\d)", str((r.metadata or {}).get("/ModDate") or ""))):
-        page.date = parse_date("-".join(m.groups()))
+    elif missed > max(3, len(pages) * .1):
+        page.warn("partial", f"{missed} of {len(pages)} pages could not be read in time or hold no text.")
+    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.raw)[:20000]) or changed
     return finish(page)
+
+
+async def parse_pdf(run, data, url, seconds=11):
+    """`run(work, *args)` does each piece of the reading in a helper process, because reading a PDF keeps Python busy for seconds.
+    What was not read in time is left out, and the page says so."""
+    n, title, changed = await run(look_at_pdf, data)
+    turn = asyncio.Semaphore(4)  # so that a very long document leaves room for a short one
+
+    async def part(a):
+        async with turn:
+            return await run(read_pages, data, a, min(n, a + PART))
+    jobs = [asyncio.ensure_future(part(a)) for a in range(0, n, PART)]
+    try:
+        if jobs:
+            await asyncio.wait(jobs, timeout=seconds)
+        done = [j.result() if j.done() and not j.exception() else None for j in jobs]
+    finally:
+        for j in jobs:
+            j.cancel()
+            j.add_done_callback(lambda t: t.cancelled() or t.exception())
+    pages = [p for k, got in enumerate(done) for p in (got or [("", "")] * (min(n, (k + 1) * PART) - k * PART))]
+    return await run(build_pdf, pages, url, title, changed)

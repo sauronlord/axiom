@@ -92,6 +92,7 @@ class Open(Call):
 async def life(app):
     app.state.fetcher = Fetcher()
     app.state.fetcher.workers.start()
+    app.state.fetcher.papers.start()
     early = [asyncio.create_task(load(app.state.fetcher.client)) for load in (load_prizes, companies, load_products)]  # so that the first question about one need not wait
     for t in early:
         t.add_done_callback(lambda t: t.cancelled() or t.exception())
