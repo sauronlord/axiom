@@ -1,11 +1,12 @@
 """Turns a page into small addressable slices, without its hidden text."""
+import asyncio
 import datetime as dt
 import io
 import json
 import logging
-import os
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
@@ -44,6 +45,9 @@ class Page:
     text: str = ""
     raw: str = ""  # everything a plain fetch would hand the agent
     signals: dict = field(default_factory=dict)
+
+    def __getstate__(self):
+        return {k: v for k, v in self.__dict__.items() if k not in ("ranked", "long_lines")}  # what rank_all keeps is large and of no use in another process
 
     def warn(self, code, detail):
         w = {"code": code, "detail": detail[:300]}
@@ -170,6 +174,12 @@ def hides(st):
     return None
 
 
+@lru_cache(5000)
+def hidden_by(style):
+    """The same few styles stand on tens of thousands of cells in a company's report."""
+    return hides(_css(style))
+
+
 def drop_hidden(soup, page):
     marks = []
     for style in soup.find_all("style"):
@@ -183,7 +193,7 @@ def drop_hidden(soup, page):
                 except Exception:
                     pass
     for e in soup.find_all(style=True):
-        if how := hides(_css(e["style"])):
+        if how := hidden_by(e["style"]):
             marks.append((e, how))
     marks += [(e, "soft") for e in soup.find_all(hidden=True)]
     marks += [(e, "sr") for e in soup.find_all(class_=SR)]
@@ -262,7 +272,7 @@ def table_md(t):
                     continue
                 break
             val = squash(cell.get_text(" ")).replace("|", "\\|")
-            if not val and (img := cell.find("img", alt=True)):
+            if not val and (img := next((x for x in cell.descendants if isinstance(x, Tag) and x.name == "img" and x.get("alt") is not None), None)):
                 val = img["alt"]
             wide += str(cell.get("colspan", "")) not in ("", "1")
             n = lambda k: max(1, min(100, int(cell.get(k)) if str(cell.get(k, "")).isdigit() else 1))
@@ -513,6 +523,9 @@ def finish(page):
 
 def parse_html(html, url):
     soup = BeautifulSoup(html, "lxml")
+    start = re.search(r"<body\b", html, re.I) if isinstance(html, str) else re.search(rb"<body\b", html, re.I)
+    top = html[start.start() if start else 0:][:3000]
+    top = top if isinstance(top, str) else top.decode("utf-8", "replace")
     if soup.head and not soup.body:  # a page may leave out <body>, and then all of it is taken for the head
         body = soup.new_tag("body")
         for x in [x for x in soup.head.contents if x.name not in ("title", "meta", "link", "base", "script", "style", "noscript", "template")]:
@@ -520,7 +533,7 @@ def parse_html(html, url):
         soup.head.insert_after(body)
     page = Page(url)
     n_scripts = sum(1 for x in soup.find_all("script") if x.get("src") or "json" not in (x.get("type") or ""))
-    needs_js = bool(re.search(r"(?:enable|requires?|need|turn on) javascript|javascript (?:is )?(?:required|disabled)", str(soup.find_all("noscript")) + str(soup.body)[:3000], re.I))
+    needs_js = bool(re.search(r"(?:enable|requires?|need|turn on) javascript|javascript (?:is )?(?:required|disabled)", str(soup.find_all("noscript")) + top, re.I))
     password = soup.find("input", type="password") is not None
     for c in soup.find_all(string=lambda s: isinstance(s, Comment)):
         c.extract()
@@ -800,7 +813,7 @@ def pdf_page(pages, url, title):
 
 
 def read_pages(data, first, last):
-    """Plain text keeps reading order; layout text keeps table columns. Runs in a worker for long files."""
+    """Plain text keeps reading order; layout text keeps table columns. Runs in a helper process."""
     from pypdf import PdfReader
     logging.disable(logging.CRITICAL)
     pages = PdfReader(io.BytesIO(data)).pages
@@ -818,37 +831,47 @@ def read_pages(data, first, last):
     return out
 
 
-POOL = None
+PART = 16  # pages of a PDF read in one go
 
 
-def read_long(data, n, seconds):
-    """Shares a long PDF between processes. Returns what was read in time, in page order."""
-    global POOL
-    from concurrent.futures import ProcessPoolExecutor, wait
-
-    from .workers import leave_with
-    if POOL is None:
-        POOL = ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 4) // 2)), initializer=leave_with, initargs=(os.getpid(),))
-    jobs = [POOL.submit(read_pages, data, a, min(n, a + 16)) for a in range(0, n, 16)]
-    done, late = wait(jobs, timeout=seconds)
-    for j in late:
-        j.cancel()
-    return [p for k, j in enumerate(jobs) for p in (j.result() if j in done and not j.exception() else [("", "")] * (min(n, k * 16 + 16) - k * 16))]
-
-
-def parse_pdf(data, url, seconds=11):
+def look_at_pdf(data):
+    """(number of pages, title, day it was changed or None)"""
     from pypdf import PdfReader
     logging.getLogger("pypdf").setLevel(logging.CRITICAL)
     r = PdfReader(io.BytesIO(data))
-    n = len(r.pages)
-    pages = read_pages(data, 0, n) if n <= 40 else read_long(data, n, seconds)
-    page = pdf_page(pages, url, squash(clean(str((r.metadata or {}).get("/Title") or ""))) or url.rsplit("/", 1)[-1])
+    n, about = len(r.pages), r.metadata or {}
+    m = re.search(r"D:(\d{4})(\d\d)(\d\d)", str(about.get("/ModDate") or ""))
+    return n, squash(clean(str(about.get("/Title") or ""))), parse_date("-".join(m.groups())) if m else None
+
+
+def build_pdf(pages, url, title, changed):
+    page = pdf_page(pages, url, title or url.rsplit("/", 1)[-1])
     missed = sum(not p.strip() for p, _ in pages)
     if len(squash(page.raw)) < 20:
         page.warn("partial", "This PDF has no readable text. It may be a scan.")
-    elif missed > max(3, n * .1):
-        page.warn("partial", f"{missed} of {n} pages could not be read in time or hold no text.")
-    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.raw)[:20000])
-    if not page.date and (m := re.search(r"D:(\d{4})(\d\d)(\d\d)", str((r.metadata or {}).get("/ModDate") or ""))):
-        page.date = parse_date("-".join(m.groups()))
+    elif missed > max(3, len(pages) * .1):
+        page.warn("partial", f"{missed} of {len(pages)} pages could not be read in time or hold no text.")
+    page.date = find_date(BeautifulSoup("", "lxml"), squash(page.raw)[:20000]) or changed
     return finish(page)
+
+
+async def parse_pdf(run, data, url, seconds=11):
+    """`run(work, *args)` does each piece of the reading in a helper process, because reading a PDF keeps Python busy for seconds.
+    What was not read in time is left out, and the page says so."""
+    n, title, changed = await run(look_at_pdf, data)
+    turn = asyncio.Semaphore(4)  # so that a very long document leaves room for a short one
+
+    async def part(a):
+        async with turn:
+            return await run(read_pages, data, a, min(n, a + PART))
+    jobs = [asyncio.ensure_future(part(a)) for a in range(0, n, PART)]
+    try:
+        if jobs:
+            await asyncio.wait(jobs, timeout=seconds)
+        done = [j.result() if j.done() and not j.exception() else None for j in jobs]
+    finally:
+        for j in jobs:
+            j.cancel()
+            j.add_done_callback(lambda t: t.cancelled() or t.exception())
+    pages = [p for k, got in enumerate(done) for p in (got or [("", "")] * (min(n, (k + 1) * PART) - k * PART))]
+    return await run(build_pdf, pages, url, title, changed)

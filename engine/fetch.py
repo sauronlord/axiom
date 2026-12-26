@@ -4,6 +4,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -16,7 +17,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .page import Page, parse_html, parse_pdf, parse_text
-from .workers import Workers
+from .workers import IDLE, LATER, NOW, SOON, Workers
 
 log = logging.getLogger("engine")
 MAX_BYTES = 40_000_000
@@ -185,7 +186,12 @@ class Fetcher:
         if key not in self.going:
             job = self.going[key] = asyncio.create_task(self.load(url, account, key))
             job.add_done_callback(lambda t: (self.going.pop(key, None), self.jobs.pop(key, None), t.cancelled() or t.exception()))
-        return await asyncio.shield(self.going[key])
+        job = self.jobs.setdefault(key, {})
+        job["readers"] = job.get("readers", 0) + 1
+        try:
+            return await asyncio.shield(self.going[key])
+        finally:
+            job["readers"] -= 1
 
     def also(self, page, account=None):
         """The caller is given the page's final address, so the page is kept under that one too."""
@@ -208,8 +214,10 @@ class Fetcher:
             raise EngineError("internal", f"The page could not be fetched ({type(e).__name__}).")
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
-        # A long PDF shares its pages between helpers of its own.
-        page = await self.workers.run(self.parse, 0 if body[:5] == b"%PDF-" else len(body), final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
+        if body[:5] == b"%PDF-" or "pdf" in ctype:
+            page = await self.paper(job, final, body, max(20 if job.get("large") else 3, 15 - (time.monotonic() - began)))  # a large source is given more time, and half of it is no use
+        else:
+            page = await self.workers.run(self.parse, len(body), final, ctype, body, enc, urgent=lambda: SOON if job.get("readers") else IDLE)
         if page.signals.get("thin") and status < 400 and (left := min(8, 16 - (time.monotonic() - began))) > 2:
             self.interim[key] = page  # used if the caller runs out of time first
             page = await self.rendered(final, page, account, jar, left)
@@ -229,6 +237,16 @@ class Fetcher:
                 self.cache.pop(next(iter(self.cache)))
             self.cache[key] = (time.monotonic(), page)
         return page
+
+    async def paper(self, job, url, body, seconds):
+        try:
+            return await parse_pdf(lambda work, *args: self.workers.run(work, math.inf, *args, urgent=lambda: LATER if job.get("readers") else IDLE), body, url, seconds)
+        except Exception:
+            raise EngineError("unsupported", "This PDF could not be read.")
+
+    async def aside(self, work, page, *args):
+        """work(page, *args) away from the main process when the page is long, so that everyone else's searches go on meanwhile."""
+        return await self.workers.run(work, len(page.raw), page, *args, urgent=lambda: NOW)
 
     async def rendered(self, url, plain, account, jar, seconds):
         cookies = {}
@@ -257,14 +275,7 @@ class Fetcher:
         return page
 
     @staticmethod
-    def parse(url, ctype, body, enc, seconds=11):
-        if body[:5] == b"%PDF-" or "pdf" in ctype:
-            try:
-                return parse_pdf(body, url, seconds)
-            except EngineError:
-                raise
-            except Exception:
-                raise EngineError("unsupported", "This PDF could not be read.")
+    def parse(url, ctype, body, enc):
         if "html" in ctype or "xml" in ctype and "svg" not in ctype or re.match(rb"\s*<(?:!doctype html|html)", body[:200], re.I):
             return parse_html(body.decode(enc, "replace") if enc and _known(enc) else body, url)
         if ctype.startswith(("text/", "application/json")) or not ctype:
