@@ -162,3 +162,24 @@ def test_announcements_of_two_releases_are_no_copies():
     two = [row("1.32", ("1.32", "2024-12-11")), row("1.31", ("1.31", "2024-08-13"))]
     assert len(search.telling(two, "two newest Quill releases")) == 2
     assert len(search.telling([two[0], row("1.32", ("1.32", "2024-12-11"))], "two newest Quill releases")) == 1
+
+
+def test_a_particular_question_is_not_answered_by_the_article_on_the_country():
+    page = parse_html("<title>x</title><p>y</p>", "https://a.test/")
+    land = {"title": "United Quillia", "name": "United Quillia - Wiki", "reference": 1.2, "page": page}
+    wage = {"title": "Minimum wage", "name": "Minimum wage | Quillia Labour Office", "page": page}
+    assert search.too_broad(land, "federal minimum wage United Quillia", [land, wage])
+    assert not search.too_broad(land, "federal minimum wage United Quillia", [land])
+    assert not search.too_broad(land, "United Quillia opening year", [land, wage]) and not search.too_broad(land, "United Quillia capital", [land, wage])
+
+
+def test_opening_hours_are_no_opening_year():
+    from engine.facts import asked_kinds
+    assert not asked_kinds("what time does the Quill Exchange open") and not asked_kinds("Quill Museum opening hours")
+    assert [k[0] for k in asked_kinds("Quill Museum opening year")] == ["open"]
+
+
+def test_an_ordinary_page_that_says_no_counts_as_refused():
+    from engine.fetch import REFUSAL
+    assert REFUSAL.search("Access Denied\nYou don't have permission to access this server.") and REFUSAL.search("Just a moment...")
+    assert not REFUSAL.search("How to grant access\nUsers who were denied access can ask an administrator.")

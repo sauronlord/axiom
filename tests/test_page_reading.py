@@ -78,3 +78,9 @@ def test_a_name_that_turns_private_when_connecting_is_refused(monkeypatch):
         assert e.value.code == "blocked"
     finally:
         server.shutdown()
+
+
+def test_a_question_about_a_size_gets_the_line_with_a_measurement():
+    p = parse_html("<title>Bags - Quill Air</title><h2>Carry-on allowance</h2><p>Each passenger flying with Quill Air can bring 1 carry-on bag and 1 personal item, and the size limit applies to every carry-on bag.</p>"
+                   "<h2>Restrictions</h2><p>Carry-on bags may not exceed 22” x 14” x 9” (56 cm x 35 cm x 23 cm).</p><h2>Liquids</h2><p>Limit liquids in the bag to small bottles.</p>", "https://quill.test/bags")
+    assert "22”" in get_slice(p, outline(p, "carry-on bag size limit Quill Air", 3)[0]["slice_id"]).content

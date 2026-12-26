@@ -27,6 +27,7 @@ LARGE_SECONDS = 55  # and 60 for a large source
 LARGE_BYTES = 3_000_000
 FETCH_SECONDS = 12  # for one page to arrive, sign-in and redirects included
 PDF_SECONDS = 90  # half a PDF is no use, so its download goes on and the next call finds it ready
+REFUSAL = re.compile(r"(?:don['’]t|do not) have permission to access|^\s*access (?:to this page has been )?denied|verify(?:ing)? (?:that )?you are (?:a )?human|enable javascript and cookies to continue|checking (?:if the site connection is secure|your browser before)|^\s*just a moment\.\.\.", re.I | re.M)
 AGENT = "Mozilla/5.0 (compatible; AxiomSearch/1.0; search engine for AI agents)"
 
 
@@ -238,6 +239,8 @@ class Fetcher:
             if len(page.text) < 1500:
                 raise EngineError("blocked" if status in (403, 429, 451) else "internal", f"The site refused the request (HTTP {status}).")
             page.warn("other", f"The site answered with HTTP {status}.")
+        if len(page.text) < 1200 and REFUSAL.search(f"{page.title}\n{page.text}"):  # some sites say no with an ordinary page
+            raise EngineError("blocked", "The site refused the request.")
         if job.get("cut"):
             page.warn("partial", "The site was too slow, so only the part that arrived in time was read.")
         if len(body) > MAX_BYTES:

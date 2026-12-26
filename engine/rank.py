@@ -405,10 +405,20 @@ def editions(page, query):
     return max(years) if len(years) > 2 else None
 
 
+LONG = r"(?:mm|cm|km|m|metres?|meters?|in|inch(?:es)?|ft|feet|yards?|miles?)\b|[\"”″′]|\s?[x×]\s?\d"
+WHILE = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b"
+MEASURES = [(re.compile(said, re.I), re.compile(rf"(?:\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve))[\s\-]?(?:{unit})", re.I)) for said, unit in (
+    (r"\b(?:dimensions?|height|width|depth|how (?:tall|wide|high|deep|far)|(?:bag|bags|luggage|baggage|photo|paper|screen|parcel|envelope|package|room|bed) size|size (?:in (?:inches|cm|mm|feet)|limits? for (?:bags?|luggage|parcels?)))\b", LONG),
+    (r"\b(?:weight|how (?:heavy|much does \w+ weigh))\b", r"kg|kilos?|kilograms?|g\b|grams?|mg|lbs?|pounds?|oz|ounces?|tons?|tonnes?|t\b"),
+    (r"\b(?:temperature|(?:boiling|freezing|melting) point|how (?:hot|cold))\b", r"°|º|degrees?|[CFK]\b"),
+    (r"\b(?:duration|how (?:long|often)|how many (?:minutes|hours|days|weeks|months))\b", f"{WHILE}|{LONG}"))]
+
+
 def score_units(page, query):
     """[(score, slice, unit number)] for every unit that shares a word with the query."""
     q = [w for w in words(query) if w not in ASKING] or words(query)
     qs, digits = set(q), bool(ASKS_NUMBER.search(query))
+    measure = next((unit for said, unit in MEASURES if said.search(query)), None)
     pairs = set(zip(q, q[1:]))
     given = {x.strip(".,") for x in NUM.findall(query)}
     by_year = any(YEAR.match(x) for x in given)
@@ -472,6 +482,8 @@ def score_units(page, query):
         if digits:  # the answer is a number that the question did not already contain
             new = {x.strip(".,") for x in NUM.findall(re.sub(r"\[\d+\]", "", u))} - given
             sc *= 1.3 if any(not (by_year and YEAR.match(x)) for x in new) or COUNT.search(u) else .45
+        if measure:
+            sc *= 2.5 if measure.search(u) else .5  # "1 carry-on bag" has a number, but no size
         if u.startswith("[Image:") or CAPTION.match(u) and s.kind != "table":
             sc *= .5  # captions repeat the question's words without answering it
         k = about.about(s, i, u)

@@ -28,7 +28,8 @@ KINDS = [(n, re.compile(a, re.I), re.compile(rf"(?:{b})[:\s]*", re.I), re.compil
 
 
 def asked_kinds(query):
-    return [k for k in KINDS if k[1].search(query)]
+    daily = re.search(r"\bwhat time\b|\b(?:opening|business|trading) (?:hours|times?)\b|\bopen (?:on|at|until|today|now)\b", query, re.I)  # "what time does it open" asks for no year
+    return [k for k in KINDS if k[1].search(query) and not (daily and k[0] == "open")]
 
 
 def named_version(query):

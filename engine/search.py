@@ -464,6 +464,15 @@ async def gather(seconds, *jobs):
             t.cancel()
 
 
+def too_broad(h, query, hits):
+    """True for the article on a country or a company when the question asks something particular of it that another page is called after:
+    "federal minimum wage United States" is answered by a page on the minimum wage."""
+    if h["reference"] >= 1.5 or asked_kinds(query):
+        return False
+    rest = set(words(query)) - set(words(h["title"]))
+    return len(rest) > 1 and any(not k.get("reference") and k.get("page") and len(rest & set(words(k["name"]))) >= .5 * len(rest) and len(rest & set(words(k["name"]))) > 1 for k in hits)
+
+
 def on_the_day(url, when, day, text=""):
     """How surely a page was published when a release came out: 2 by its date or its address (/weblog/2023/apr/03/), 1 by the day at its top, 0 otherwise.
     What people write in a tracker or a forum that day is no announcement."""
@@ -756,6 +765,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             score -= .4  # one message of a mailing list, not the page it talks about
         elif re.search(r"\.(?:txt|csv|xml|json)$", h["url"]) and any(k is not h and k.get("page") and re.sub(r"\.\w+$", "", k["url"]) == h["url"].rsplit(".", 1)[0] for k in hits):
             score -= .3  # the same page exists in its usual form
+        if h.get("error") and not p and not search_url and not h.get("original"):
+            score -= 1  # nobody could read it just now, so the reader would most likely get nothing
         why = []
         if not search_url:
             if h.get("release") and announced.get(h["release"]) is h:
@@ -783,7 +794,9 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 score += (.8 if role else .4) + .5 * bool(key_lines(p, query))
             if p and not role and not newest and asked_kinds(query):
                 score += (.6 if h.get("own") or h.get("reference") else .15) if key_lines(p, query) else -.4 if h.get("own") else 0  # the place's own page only helps when it says when it opened
-            if h.get("reference") and p:
+            if h.get("reference") and p and too_broad(h, query, hits):
+                score -= .6
+            elif h.get("reference") and p:
                 score += (.8 if asked_kinds(query) else .3) * h["reference"] * (.3 if newest else 1)
                 t = max(t, .7)
                 if id(h) in exact:
