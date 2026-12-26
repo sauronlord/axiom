@@ -483,7 +483,8 @@ def telling(out, query, most=6):
     for x in out[:most]:
         p = x[1].get("page")
         if p and p.slices:
-            if any(repeats(p, k[1]["page"]) for k in kept if k[1].get("page")):
+            other = lambda k: x[1].get("release") and k[1].get("release") and x[1]["release"] != k[1]["release"]  # announcements of two releases share whole paragraphs
+            if any(repeats(p, k[1]["page"]) for k in kept if k[1].get("page") and not other(k)):
                 continue
             lacks = bool(missing_names(p, query))
             if lacks and named and not (x[1].get("original") or x[1].get("release") or x[1].get("own")):

@@ -153,3 +153,12 @@ def test_the_body_in_charge_is_not_taken_for_the_subject():
                    "<h2>History</h2><p>It was dedicated on October 28, 1886, before a large crowd.</p><h2>Management</h2><p>The National Heritage Office took it over in 1933 and repaired it.</p>", "https://w.test/wiki/Orr_Tower")
     lines = [units(s)[1][i] for s, i in key_lines(p, "Orr Tower dedication year National Heritage Office history")]
     assert any("October 28, 1886" in x for x in lines)
+
+
+def test_announcements_of_two_releases_are_no_copies():
+    same = "".join(f"<p>Paragraph {n} about how the community of Quill makes its releases, word for word the same each time it is printed.</p>" for n in range(12))
+    page = lambda v: parse_html(f"<title>Quill {v}</title><h1>Quill {v}</h1><p>Quill {v} is here.</p>{same}", f"https://quill.test/{v}")
+    row = lambda v, r: (1, {"page": page(v), "url": f"https://quill.test/{v}", "release": r}, {})
+    two = [row("1.32", ("1.32", "2024-12-11")), row("1.31", ("1.31", "2024-08-13"))]
+    assert len(search.telling(two, "two newest Quill releases")) == 2
+    assert len(search.telling([two[0], row("1.32", ("1.32", "2024-12-11"))], "two newest Quill releases")) == 1
