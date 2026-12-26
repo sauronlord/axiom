@@ -16,7 +16,7 @@ WHOLE = re.compile(r"(?:[A-Za-z.]+ )?v?\s?(\d{1,3})(?: \(?LTS\)?)?")  # "v 22", 
 KINDS = [
     ("birth", r"\bbirth|\bborn\b", r"born|bapti[sz]ed|date of birth|birth date", r"\bborn\b|\bbapti[sz]ed\b|(?<!Associates )(?<!Partners )(?<!Company )\((?:[^()]{0,60}\b)?1\d{3}\b[^()]{0,30}[-–][^()]{0,30}\b[12]\d{3}\)"),
     ("name", r"\bnamesake|\bnamed (?:for|after)|\bname(?:d)? (?:to|origin)|origin of (?:the |its )?name|\bgave (?:his|her|its|their) name", r"named (?:after|for)|namesake|etymology", r"\b(?:re)?named (?:\w+ )?(?:after|for|in hono)|\bnamesake|\btakes its name|\bgave .{0,30}\bname\b|\bin hono[u]?r of\b"),
-    ("design", r"\barchitect|\bdesign(?:er|ed|s)?\b", r"architects?|designers?|designed by|architect\(s\)|design", r"\bdesign(?:ed)? (?:\w+ ){0,3}by\b|\barchitects?\b|\bdesigner\b"),
+    ("design", r"\barchitect|\bdesign(?:er|ed|s)?\b", r"architects?|designers?|(?:engineering )?design(?:ed)? by|architect\(s\)|architect or builder|engineers?", r"\bdesign(?:ed)? (?:\w+ ){0,3}by\b|\barchitects?\b|\bdesigner\b"),
     ("dedicate", r"\bdedicat", r"dedicated|dedication", r"\bdedicated (?:on|in|by)\b|\bdedication\b"),
     ("launch", r"\blaunch", r"launch(?:ed)?(?: date)?", r"\blaunch(?:ed)?\b"),
     ("open", r"\bopen(?:ed|ing|s)?\b|\binaugurat", r"open(?:ed|ing)?(?: date)?|inaugurat\w*|date opened", r"\bopened\b|\binaugurated\b|\bopening\b"),

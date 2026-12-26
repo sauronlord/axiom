@@ -158,3 +158,11 @@ def test_a_readable_page_stands_for_its_raw_twin():
     from engine.search import dedupe
     urls = ["https://d.example/codes/codes.xml", "http://www.d.example/codes/codes.xhtml", "https://d.example/other.txt"]
     assert [h["url"] for h in dedupe([{"url": u} for u in urls])] == urls[1:]
+
+
+def test_who_designed_it_gives_one_row_and_not_the_whole_box():
+    rows = "".join(f"<tr><th>{a}</th><td>{b}</td></tr>" for a, b in [("Crosses", "River Orr"), ("Design", "Suspension bridge"), ("Total length", "400 m"), ("Designer", "Ada Quill"), ("Opened", "4 May 1901"), ("Toll", "Free"), *((f"Span {i}", f"{i * 11} m") for i in range(14))])
+    page = parse_html(f"<title>Orr Bridge - Site</title><h1>Orr Bridge</h1><table>{rows}</table><p>Orr Bridge is a road bridge across the River Orr, close to the old town.</p>", "https://x.example/orr")
+    from engine.rank import get_slice, outline
+    text = get_slice(page, outline(page, "Orr Bridge original designer", 1)[0]["slice_id"]).content
+    assert "| Designer | Ada Quill |" in text and "Suspension bridge |" not in text and "Span 9" not in text and "is a road bridge" in text

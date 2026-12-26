@@ -789,7 +789,7 @@ def passages(page, query, scored, direct=False, most=2):
             named = asked_rows(s, query)
             picks = sorted([n for x, t, n in scored if t is s and (n in named and i in named or x >= .6 * sc or n != i and rows[s.slice_id][0][n] in rows[s.slice_id][1])][:5])
             p = cut(s, 0, picks=picks)
-            if s.tokens <= 1000 and not any(re.search(r"\d", c) for n in picks for c in body[n].strip("| ").split(" | ")[1:]) and any(re.search(r"\d", x) for x in body[i + 1:]):
+            if s.tokens <= 1000 and not direct and not any(re.search(r"\d", c) or c.strip() and c.strip() != body[n].strip("| ").split(" | ")[0].strip() for n in picks for c in body[n].strip("| ").split(" | ")[1:]) and any(re.search(r"\d", x) for x in body[i + 1:]):
                 p = s  # only a heading, such as "Assets" above a list whose total has no name: the figures are in the rows below
             name = squash(body[i].strip("| ").replace(" | ", ", "))
             used |= {(s.slice_id, n) for n in range(len(body))}  # one entry per table
