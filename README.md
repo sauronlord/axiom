@@ -35,7 +35,7 @@ Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, 
 
 ## Practice run
 
-`bash practice.sh` asks for a name and the team pass (hidden, never saved), then plays one of the 20 practice runs.
+`bash practice.sh` asks for your name, team name and contact email (not saved), then plays one of the 20 practice runs. It plays the committed version tagged `engine-stable`, from the `.practice` worktree, on port 8795. It cannot start a final.
 
 ## Layout
 

@@ -1,14 +1,38 @@
 #!/usr/bin/env bash
-# Plays ONE practice run (20 per team). The pass is typed hidden and never saved.
+# Plays ONE practice run (20 per team). It can never start a final.
+# Your email goes only to the organizers' benchmark and is not saved here.
 set -euo pipefail
 cd "$(dirname "$0")"
+[[ "${MODE:-practice}" == practice ]] || { echo 'This script only does practice runs. Nothing was sent.' >&2; exit 2; }
+root=$PWD
+ref=${ENGINE_REF:-engine-stable}  # a finished, committed version, so work in progress is never scored
+
 [[ -f run-benchmark.sh ]] || curl -fsSL https://hack.produck.dev/flame/run-benchmark.sh -o run-benchmark.sh
+grep -q TEAM_NAME run-benchmark.sh || { echo 'run-benchmark.sh is an old version. Delete it and run this again.' >&2; exit 2; }
+
 if [[ -z "${RESUME:-}" ]]; then
-  read -rp 'Name to show on the public leaderboard: ' NAME
-  read -rsp 'Flame team pass (hidden while you type): ' PASS; echo
-  [[ -n "$NAME" && -n "$PASS" ]] || { echo 'Both a name and a pass are needed. Nothing was sent.' >&2; exit 2; }
-  export NAME PASS
+  read -rp 'Your name (public on the leaderboard): ' NAME
+  read -rp 'Team name (public on the leaderboard): ' TEAM_NAME
+  read -rp 'Contact email (private, for the organizers): ' EMAIL
+  [[ -n "${NAME// }" && -n "${TEAM_NAME// }" && "$EMAIL" == ?*@?*.?* ]] || { echo 'A name, a team name and a valid email are needed. Nothing was sent.' >&2; exit 2; }
+  read -rp 'This uses 1 of your 20 practice runs. Start? (yes/no): ' go
+  [[ "$go" == [Yy]* ]] || { echo 'Stopped. Nothing was sent.'; exit 0; }
+  export NAME TEAM_NAME EMAIL
 fi
-export PORT="${PORT:-8787}" ENGINE_NAME="${ENGINE_NAME:-Agent search engine}" MODE=practice
-export ENGINE_CMD="python3 server.py --port $PORT"
-exec bash run-benchmark.sh
+
+if [[ -e .practice ]]; then
+  [[ -z "$(git -C .practice status --porcelain --untracked-files=no)" ]] || { echo 'The .practice folder has changes in it, so it was left alone. Nothing was sent.' >&2; exit 2; }
+  git -C .practice checkout -q --detach "$ref"
+else
+  git worktree prune
+  git worktree add -q --detach .practice "$ref"
+fi
+if [[ -f .env ]]; then ln -sf "$root/.env" .practice/.env; fi
+echo "Engine version: $(git -C .practice log -1 --format='%h %s')"
+
+# Its own port, so the demo on 8787 can stay open.
+export PORT="${PORT:-8795}" ENGINE_NAME="${ENGINE_NAME:-Slice}" MODE=practice
+printf -v ENGINE_CMD '%q server.py --port %q' "$root/.venv/bin/python" "$PORT"
+export ENGINE_CMD
+cd .practice
+exec bash "$root/run-benchmark.sh"
