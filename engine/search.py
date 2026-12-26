@@ -9,7 +9,7 @@ import shutil
 import time
 from collections import Counter, OrderedDict
 from itertools import zip_longest
-from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, unquote, urljoin, urlsplit, urlunsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -280,7 +280,7 @@ async def first_hand(client, query, topic, days, more=""):
     if not topic and not asked_kinds(query) and not FIRST_HAND.search(query):
         return []
     name = topic and max(phrases(query), key=len, default="")  # "AWS Lambda pricing price cost", without the rest of the question
-    sites, docs = await gather(PROVIDER_SECONDS, own_sites(client, query), web_search(client, f"{name} {topic} official documentation", days) if name else asyncio.sleep(0, []))
+    sites, docs = await gather(PROVIDER_SECONDS, asyncio.wait_for(own_sites(client, query), 4), web_search(client, f"{name} {topic} official documentation", days) if name else asyncio.sleep(0, []))
     docs = docs or []
     sites = sites or makers(name, docs) if name else sites or []
     asks = [(q, s) for s in sites for q in dict.fromkeys(x for x in ((f"{name} {topic}", f"{name} {more}") if name and more else (f"{query} {topic}".strip(), name and f"{name} {topic}")) if x)]
@@ -423,7 +423,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
 
     def of_one(h):  # an article about one person, who has to do with the thing asked about, not a list of people who share a name
         p = h.get("page")
-        return p and any(n.lower() in p.text.lower() for n in about) and not listing.search(p.text[:700] + p.text[-3000:]) and len(re.findall(rf"^- {re.escape(h['title'].split(' (')[0].split()[0])}\b[^\n]*\(", p.text[:3000], re.M)) < 3 and person(p)
+        return p and any(set(re.findall(r"\w+", n.lower())) <= set(re.findall(r"\w+", p.text.lower())) for n in about) and not listing.search(p.text[:700] + p.text[-3000:]) and len(re.findall(rf"^- {re.escape(h['title'].split(' (')[0].split()[0])}\b[^\n]*\(", p.text[:3000], re.M)) < 3 and person(p)
 
     # "Birth year of the architect who designed X": X's pages name the person, whose own article has the year.
     if not search_url and (kind := asks_about_someone(query)) and left() > 1:
@@ -431,13 +431,18 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         if who:
             own = {"url": "https://en.wikipedia.org/wiki/" + quote(who.replace(" ", "_")), "title": who, "snippet": ""}
             await read_all(fetcher, [own], account, min(5, left()))
+            near = []
             if not of_one(own) and left() > 2:  # several people share the name, so the question's words choose
                 try:
-                    near = [h for h in await asyncio.wait_for(wikipedia(fetcher.client, f'intitle:"{who}" {about[0] if about else ""}', None), 4) if who.lower() in h["title"].lower()]
+                    if own.get("page"):  # the list of them links to each one, so nothing has to be searched for
+                        near = [{"url": u, "title": unquote(u.rsplit("/", 1)[-1]).replace("_", " "), "snippet": ""} for u, _ in own["page"].links if u.startswith("https://en.wikipedia.org/wiki/") and who.lower().replace(" ", "_") in unquote(u).lower() and ":" not in u.split("/wiki/")[1] and u != own["page"].url]
+                        await read_all(fetcher, near := list({h["url"]: h for h in near}.values())[:8], account, min(4, left()))
+                    if not any(of_one(h) for h in near):
+                        near = [h for h in await asyncio.wait_for(wikipedia(fetcher.client, f'intitle:"{who}" {about[0] if about else ""}', None), min(3, left())) if who.lower() in h["title"].lower()]
+                        await read_all(fetcher, near := near[:3], account, min(3, left()))
                 except Exception:
-                    near = []
-                await read_all(fetcher, near[:3], account, min(4, left()))
-                own = next((h for h in near[:3] if of_one(h)), own)
+                    pass
+                own = next((h for h in near if of_one(h)), own)
             if of_one(own):
                 same = own["page"].url if urlsplit(own["page"].url).scheme in ("http", "https") else own["url"]
                 hits = [h for h in hits if same not in (h["url"], h["page"].url if h.get("page") else "")] + [own | {"person": who}]

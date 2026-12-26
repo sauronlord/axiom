@@ -351,9 +351,10 @@ async def packaged(client, query):
                     lines[m[1]] = min(lines.get(m[1], "9"), v["publishedAt"][:10])
                     some = v["versionKey"]["version"]
             if len(lines) >= 8:  # a small package that happens to have the name is not what was meant
-                site = next((s for s in await own_sites(client, name)), None)
-                r = await client.get(f"{r.url}/versions/{some}", timeout=5)  # its code lives with whoever makes it: github.com/microsoft/TypeScript
-                repo = next((x["url"] for x in r.json().get("links", []) if x.get("label") == "SOURCE_REPO"), "") if r.status_code == 200 else ""
+                site, r = await asyncio.gather(asyncio.wait_for(own_sites(client, name), 2), client.get(f"{r.url}/versions/{some}", timeout=3), return_exceptions=True)
+                site = next(iter(site), None) if isinstance(site, list) else None
+                # its code lives with whoever makes it: github.com/microsoft/TypeScript
+                repo = next((x["url"] for x in r.json().get("links", []) if x.get("label") == "SOURCE_REPO"), "") if getattr(r, "status_code", 0) == 200 else ""
                 OWNER[name] = (re.search(r"git(?:hub|lab)\.com[/:]([\w\-]+)/", repo) or ["", ""])[1].title()
                 return name, site, [(c, d) for c, d, _ in pick_releases([{"name": c, "releaseDate": d} for c, d in lines.items()], query, as_of(query))]
     return None
