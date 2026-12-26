@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from engine.answer import ask, not_yet, read_page, unknown
 from engine.fetch import CALL_SECONDS, LARGE_SECONDS, EngineError, Fetcher
 from engine.page import tokens
+from engine.library import release_dates
 from engine.rank import best_line, get_slice, missing_names, outline as make_outline
 from engine.search import find
 
@@ -170,9 +171,10 @@ async def do_inspect(r: Inspect, req: Request):
     account = check(r)
 
     async def read():
-        page = await req.app.state.fetcher.page(r.url, account)
+        fetcher = req.app.state.fetcher
+        page, dates = await asyncio.gather(fetcher.page(r.url, account), release_dates(fetcher.client, r.query))
         # The exact sentence or row first, then whole sections, best match first.
-        return page, await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
+        return page, await asyncio.to_thread(make_outline, page, r.query, OUTLINE, dates)
     page, outline = await within(CALL_SECONDS, read(), lambda: req.app.state.fetcher.large(r.url, account))
     warnings = page.warnings + not_there(page, r.query)
     while size([outline, warnings]) > 60_000:

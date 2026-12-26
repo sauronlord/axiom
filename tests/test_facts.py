@@ -85,3 +85,10 @@ def test_lone_headings_and_menus_are_not_offered():
     p = page("<nav><a href='/a'>Offers</a> <a href='/b'>Basket</a></nav><div>Shop</div><h1>Malt</h1><p>One bag makes a gallon of wort at a typical strength.</p><footer>Shop</footer>", "Malt | Shop")
     assert all(o["tokens"] >= 5 for o in outline(p, "malt bag", 6)) and len(outline(p, "malt bag", 6)) == 1
     assert outline(page("<h1>Hi</h1><p>Yes.</p>"), "yes", 6)  # a tiny page still offers what it has
+
+
+def test_a_known_release_day_points_at_its_line():
+    p = page("<h1>Lines</h1>" + table(("Zed", "Name", "First released", "Status"), ("v 24", "Kite", "May 06, 2025", "LTS"), ("v 22", "Jay", "Apr 24, 2024", "LTS"), ("v 20", "Ibis", "Apr 18, 2023", "End of life")))
+    o = outline(p, "previous to latest Zed LTS release line as of June 1, 2025", 6, [("20", "2023-04-18")])
+    assert "Apr 18, 2023" in get_slice(p, o[0]["slice_id"]).content
+    assert outline(p, "Zed names", 6, []) and outline(p, "Zed names", 6, [("20", "1999-01-01")])

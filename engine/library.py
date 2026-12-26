@@ -3,6 +3,7 @@
 A web search tends to return pages that talk about a filing or a table. These lookups go to the document itself.
 Both are free and need no key.
 """
+import asyncio
 import datetime as dt
 import re
 import time
@@ -155,10 +156,13 @@ def phrases(query):
     return out
 
 
+BUILT = "Bridge|Tower|Museum|Memorial|Monument|Cathedral|Palace|Telescope|Stadium|Castle|Temple|Library|Opera House|Railway|Canal|Dam|Airport|University|Observatory"
+
+
 def encyclopedia(query):
     """Articles that may exist about the things a question names, likeliest first. One that does not exist is dropped when it is opened."""
     best, keys = {}, {k.lower() for k in KEYS.findall(query)}
-    names = [x for n in phrases(query) for x in dict.fromkeys((n, re.sub(r"(?: (?:[A-Z]{3,}|Inc\.?|National|U\.S\.))+$", "", n)))]  # "James Webb Space Telescope NASA"
+    names = [x for n in phrases(query) for x in dict.fromkeys((n, re.sub(r"(?: (?:[A-Z]{3,}|Inc\.?|National|U\.S\.))+$", "", n), re.sub(rf"\b({BUILT})(?: [A-Z][\w.]*)+$", r"\1", n)))]  # "James Webb Space Telescope NASA", "Tower Bridge London"
     for n in names:
         short = re.search(r"\b(?:19|20)\d\d [A-Z].*", n)  # "Rio 2016 Summer Olympics" is listed as "2016 Summer Olympics"
         moved = re.fullmatch(r"(.+?) ((?:19|20)\d\d)", n)
@@ -249,7 +253,28 @@ def makers_site(product):
     return next((".".join(h.split(".")[-2:]) for h in hosts if h and not h.endswith(("github.com", "endoflife.date", "wikipedia.org", "gitlab.com"))), None)
 
 
+looked_up = {}
+
+
 async def releases(client, query):
+    """The same lookup serves a search and the pages opened after it, so its result is kept for the day."""
+    key = query, dt.date.today()
+    if key not in looked_up:
+        if len(looked_up) > 500:
+            looked_up.clear()
+        looked_up[key] = await look_up_releases(client, query)
+    return looked_up[key]
+
+
+async def release_dates(client, query, seconds=2):
+    """[(release line, day)] that a question is about, or [] when unknown or slow. They only say where on a page to look."""
+    try:
+        return (await asyncio.wait_for(releases(client, query), seconds))[2]
+    except Exception:
+        return []
+
+
+async def look_up_releases(client, query):
     """Which releases a question is about, and the maker's site, from the public calendar at endoflife.date.
 
     The calendar only says where to look: the maker's own page is what gets opened and cited."""

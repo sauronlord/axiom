@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import engine.search as search
 from bench.sources import remember
 from engine.fetch import Fetcher
+from engine.library import release_dates
 from engine.page import tokens
 from engine.rank import get_slice, outline
 from server import OUTLINE
@@ -88,7 +89,7 @@ async def main(kinds, verbose):
         for r in found[:3]:
             try:
                 p = await asyncio.wait_for(f.page(r["url"]), 25)
-                o = await asyncio.to_thread(outline, p, q, OUTLINE)
+                o = await asyncio.to_thread(outline, p, q, OUTLINE, await release_dates(f.client, q))
                 text = get_slice(p, o[0]["slice_id"]).content
                 size += tokens(json.dumps(o)) + tokens(text)
                 opened.append(text)

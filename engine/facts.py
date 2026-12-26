@@ -1,7 +1,8 @@
 """Finds the one line of a page that holds the kind of fact a question asks for: a release date, an opening year, a birth, a designer."""
+import datetime as dt
 import re
 
-from .library import NEWEST, as_of, wanted
+from .library import NEWEST, as_of, wanted, written
 from .page import DATE, parse_date
 
 YEAR = re.compile(r"(?<![\d,.])(?:1[0-9]|20)\d\d(?![\d,]\d|\d)")
@@ -14,7 +15,7 @@ WHOLE = re.compile(r"(?:[A-Za-z.]+ )?v?\s?(\d{1,3})(?: \(?LTS\)?)?")  # "v 22", 
 
 # What a question calls a fact: (words in the question, the label of an info box row, words in a sentence)
 KINDS = [
-    ("birth", r"\bbirth|\bborn\b", r"born|date of birth|birth date", r"\bborn\b|\((?:[^()]{0,60}\b)?1\d{3}\b[^()]{0,30}[-–][^()]{0,30}\b[12]\d{3}\)"),
+    ("birth", r"\bbirth|\bborn\b", r"born|bapti[sz]ed|date of birth|birth date", r"\bborn\b|\bbapti[sz]ed\b|\((?:[^()]{0,60}\b)?1\d{3}\b[^()]{0,30}[-–][^()]{0,30}\b[12]\d{3}\)"),
     ("name", r"\bnamesake|\bnamed (?:for|after)|\bname(?:d)? (?:to|origin)|origin of (?:the |its )?name|\bgave (?:his|her|its|their) name", r"named (?:after|for)|namesake|etymology", r"\b(?:re)?named (?:\w+ )?(?:after|for|in hono)|\bnamesake|\btakes its name|\bgave .{0,30}\bname\b|\bin hono[u]?r of\b"),
     ("design", r"\barchitect|\bdesign(?:er|ed|s)?\b", r"architects?|designers?|designed by|architect\(s\)|design", r"\bdesign(?:ed)? (?:\w+ ){0,3}by\b|\barchitects?\b|\bdesigner\b"),
     ("dedicate", r"\bdedicat", r"dedicated|dedication", r"\bdedicated (?:on|in|by)\b|\bdedication\b"),
@@ -97,9 +98,10 @@ def release_line(page, query):
 
 def person(page):
     """True for a page about one person, by the way it opens."""
-    start = page.text[:3000]
-    return bool(re.search(r"\((?:[^()]{0,80}\b)?(?:born|b\.)\b|\([^()]{0,60}\b1\d{3}\b[^()]{0,30}[-–][^()]{0,40}\b[12]\d{3}\b[^()]{0,20}\)|\bwas born (?:on|in|at)\b", start)
-                or any(s.kind == "table" and re.search(r"^\| Born \|", s.content, re.M) for s in page.slices[:12]))
+    from .rank import MINOR, SUFFIX
+    start = "\n".join(s.content for s in page.slices[:25] if SUFFIX.sub("", s.title) not in MINOR)[:6000]
+    return bool(re.search(r"\((?:[^()]{0,80}\b)?(?:born|b\.|bapti[sz]ed)\b|\([^()]{0,60}\b1\d{3}\b[^()]{0,30}[-–][^()]{0,40}\b[12]\d{3}\b[^()]{0,20}\)|\bwas born (?:on|in|at)\b", start)
+                or any(s.kind == "table" and re.search(r"^\| (?:Born|Bapti[sz]ed) \|", s.content, re.M) for s in page.slices[:12]))
 
 
 def subject(page):
@@ -117,7 +119,10 @@ def fact_line(page, query):
     ours = bool(about) and len(about & set(words(query))) >= .5 * len(about)
     someone = kinds[0][0] == "birth" and person(page)
     kinds = [k for k in kinds if k[0] == "birth"] if someone else [k for k in kinds if k[0] != "birth"]
-    if not kinds or not (ours or someone):
+    told = set(words(query)) - set(words("name namesake named origin birth year date born history who"))
+    if not ours and not someone:  # "the strait between X and Y": the page is not called that, but may say whom it is named after
+        kinds = [k for k in kinds if k[0] == "name" and len(told & set(words(page.title + " " + page.text[:20_000]))) >= .6 * len(told)]
+    if not kinds:
         return None
     best, seen = None, 0
     for s in page.slices:
@@ -143,8 +148,33 @@ def fact_line(page, query):
     return best and best[1:]
 
 
-def key_lines(page, query):
+def dated_lines(page, query, dates):
+    """The page's own line for each release and day asked about: [(slice, unit number)]"""
+    from .rank import units
+    out = []
+    for cycle, day in dates:
+        exact, number, best = written(day), re.compile(rf"(?<![\d.]){re.escape(cycle)}(?!\d|\.[1-9])"), None
+        near = [dt.date.fromisoformat(day) + dt.timedelta(days=n) for n in (-1, 0, 1)]  # time zones make two sources differ by a day
+        when = re.compile("|".join(written(d.isoformat()).pattern for d in near), re.I)
+        titled = bool(number.search(page.title))
+        for s in page.slices:
+            if not when.search(s.content):
+                continue
+            for i, u in enumerate(units(s)[1]):
+                if not when.search(u) or len(u) > 900 or u.startswith("|") and s.kind != "table":
+                    continue
+                value = bool(exact.search(u)) + 3 * bool(number.search(u)) + 2 * bool(number.search(s.title)) + titled + bool(RELEASED.search(u)) - 2 * bool(UNFINISHED.search(u) and s.kind != "table") - len(u) / 900
+                if value > 1.5 and (best is None or value > best[0]):
+                    best = (value, s, i)
+        if best:
+            out.append(best[1:])
+    return out
+
+
+def key_lines(page, query, dates=()):
     """The lines that answer directly, or [] when the question asks for no fact of a known kind."""
+    if lines := dated_lines(page, query, dates):
+        return lines
     if rows := release_rows(page, query):
         return rows
     line = release_line(page, query) or fact_line(page, query)

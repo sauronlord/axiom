@@ -374,6 +374,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             if h["when"] < last:
                 replaced.setdefault(id(h), f"A newer version dated {last} exists.")
 
+    dates = list(dict.fromkeys(h["release"] for h in hits if h.get("release")))
     today = dt.date.today()
     out, told = [], set()
     for i, h in enumerate(hits):
@@ -397,6 +398,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                 told.add(h["release"])
                 score += 3
                 why.append(f"The maker's own page for {h['release'][0]}.")
+            elif dates and p and any(written(day).search(p.text[:200_000]) and re.search(rf"(?<![\d.]){re.escape(cycle)}(?!\d)", p.text[:200_000]) for cycle, day in dates):
+                score += 1  # it states the day, which not every page about a release does
             if h.get("person"):
                 score += 4
                 why.append(f"About {h['person']}, whom the question describes.")
@@ -429,7 +432,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     def reasons():
         for n, (_, h, r) in enumerate(out):
             p = h.get("page")
-            line = best_sentence(p, query + " " + (role or "")) if p and left() > 1 and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
+            line = best_sentence(p, query + " " + (role or ""), dates) if p and left() > 1 and len(p.text) < 400_000 else scrub(squash(h["snippet"]))[0]
             r["why"] = " ".join(r["why"] + [line or "Matches the words in the query."])[:120]
     await asyncio.to_thread(reasons)
     return [r for *_, r in out]

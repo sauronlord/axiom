@@ -398,7 +398,7 @@ DECIDES = re.compile(r"\b(?:we (?:hold|conclude|therefore|think|find|reverse|aff
 SEPARATE = re.compile(r"\bjustice\b[^\n]{0,120}?\b(delivered|dissenting|concurring)\b", re.I)
 
 
-def rank_all(page, query):
+def rank_all(page, query, dates=()):
     """Ranks whole slices and single units together, since each says something about the other."""
     q = words(query)
     qs = set(q) or {""}
@@ -418,7 +418,7 @@ def rank_all(page, query):
     top = max(best.values(), default=0) or 1
     # A long table with one perfect row should beat a paragraph that is vaguely on topic.
     out = [(whole[s.slice_id] + best.get(s.slice_id, 0) / top, s) for s in page.slices]
-    if lines := key_lines(page, query):
+    if lines := key_lines(page, query, dates):
         high = 1.2 * (scored[0][0] if scored else 1)
         scored = [(high, *n) for n in lines] + [x for x in scored if (x[1], x[2]) not in lines]
         out = [(x + 9 * any(s is n[0] for n in lines), s) for x, s in out]
@@ -483,8 +483,8 @@ def winner(page, query):
         return p
 
 
-def outline(page, query, most):
-    ranked, scored = rank_all(page, query)
+def outline(page, query, most, dates=()):
+    ranked, scored = rank_all(page, query, dates)
     order = [s for _, s in ranked]
     for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored)):
         order.insert(2 * n, p)  # quote, best section, second quote, next section
@@ -511,9 +511,9 @@ def get_slice(page, slice_id):
     return None
 
 
-def best_sentence(page, query):
+def best_sentence(page, query, dates=()):
     """The line shown as the reason for a search result."""
-    for _, s, i in rank_all(page, query)[1][:20]:
+    for _, s, i in rank_all(page, query, dates)[1][:20]:
         u = units(s)[1][i]
         if s.kind != "table" and 20 <= len(u) <= 400:
             return u
