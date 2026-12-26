@@ -5,6 +5,7 @@ import ipaddress
 import json
 import logging
 import os
+import random
 import re
 import socket
 import time
@@ -101,7 +102,7 @@ class Fetcher:
     async def receive(self, url, account, method, data, jar):
         """Yields (address, status, type, encoding, announced size) with each piece of the page."""
         home = origin(account["login_url"] or url) if account else None
-        waited = False
+        waited, gentle = 0, bool(re.search(r"\.(?:wikipedia|wikidata)\.org$", urlsplit(url).hostname or ""))  # refuses a caller who asks for many pages at once
         for _ in range(8):
             await check_url(url)
             headers = {}
@@ -123,10 +124,10 @@ class Fetcher:
                     elif data is not None and origin(url) != home:
                         raise EngineError("blocked", "The sign-in form redirected to another site.")
                     continue
-                if r.status_code == 429 and not waited:  # "too many at once" often passes within a second or two
-                    waited = True
+                if r.status_code == 429 and waited < (4 if gentle else 1):  # "too many at once" often passes within a second or two
+                    waited += 1
                     wait = r.headers.get("retry-after", "")
-                    await asyncio.sleep(min(2.5, max(1, int(wait))) if wait.isdigit() else 1.2)
+                    await asyncio.sleep((min(2.5, max(1, int(wait))) if wait.isdigit() else 1.2) * (.7 + .6 * random.random() if gentle else 1))
                     continue
                 head = url, r.status_code, r.headers.get("content-type", "").lower(), r.charset_encoding, int(r.headers.get("content-length") or 0)
                 yield head, b""

@@ -1,0 +1,135 @@
+"""Questions about the live web for bench/broad.py. Ours, not the hackathon's.
+
+Each entry: (searches, facts, right source, pages that prove the facts). A search is words, or (words, role).
+`python bench/broad.py check` opens the proving pages and looks for every fact, so a wrong expectation is found before it is used.
+"""
+from bench.agent import day
+
+W = "https://en.wikipedia.org/wiki/"
+RFC = "https://www.rfc-editor.org/rfc/rfc{}.html"
+LAW = "https://www.law.cornell.edu/supremecourt/text/{}/{}"
+COURT = r"case\.law|justia|cornell|courtlistener|oyez|loc\.gov|findlaw|supremecourt|casetext|openjurist|tile\.loc"
+
+
+def filing(who, cik, period, item, value):
+    return ([f"{who} {period} Form 10-K Consolidated Balance Sheets {item}"], [value], r"sec\.gov|q4cdn|investor|" + who.split()[0].lower(), [f"https://data.sec.gov/api/xbrl/companyconcept/{cik}.json"])
+
+
+def rfc(n, ask, *facts):
+    return ([f"RFC {n} {ask}"], list(facts), rf"(?i)rfc-?{n}|ietf|rfc-editor", [RFC.format(n)])
+
+
+def case(name, vol, page, ask, fact):
+    return ([f"{name} {vol} U.S. {page} {ask}"], [fact], COURT, [LAW.format(vol, page)])
+
+
+def release(name, when, site, now, before, proofs):
+    return ([f"newest {name} first stable release as of {when} {site}", f"previous to newest {name} first stable release as of {when} {site}"], [day(*now), day(*before)], ".", proofs)
+
+
+def roles(ask, source, finance, engineering, security, proofs):
+    return ([(ask, "finance"), (ask, "engineering"), (ask, "security")], [finance, engineering, security], source, proofs)
+
+
+WEB = {
+    "filing": [
+        filing("Caterpillar", "CIK0000018230/us-gaap/Assets", "FY2021", "total assets December 31 2021", "82,793"),
+        filing("Target Corporation", "CIK0000027419/us-gaap/InventoryNet", "fiscal 2020", "inventory January 30 2021", "10,653"),
+        filing("Adobe", "CIK0000796343/us-gaap/Goodwill", "fiscal 2022", "goodwill December 2 2022", "12,787"),
+        filing("Procter & Gamble", "CIK0000080424/us-gaap/Goodwill", "fiscal 2021", "goodwill June 30 2021", "40,924"),
+        filing("Merck", "CIK0000310158/us-gaap/Assets", "2021", "total assets December 31 2021", "105,694"),
+        filing("Exxon Mobil", "CIK0000034088/us-gaap/Assets", "2021", "total assets December 31 2021", "338,923"),
+        filing("FedEx", "CIK0001048911/us-gaap/PropertyPlantAndEquipmentNet", "fiscal 2022", "net property and equipment May 31 2022", "38,091"),
+        filing("Walt Disney", "CIK0001744489/us-gaap/Goodwill", "fiscal 2021", "goodwill October 2 2021", "78,071"),
+        filing("Cisco", "CIK0000858877/us-gaap/Goodwill", "fiscal 2021", "goodwill July 31 2021", "38,168"),
+        filing("PepsiCo", "CIK0000077476/us-gaap/InventoryNet", "2020", "inventories December 26 2020", "4,172"),
+        filing("Lockheed Martin", "CIK0000936468/us-gaap/Assets", "2020", "total assets December 31 2020", "50,710"),
+        filing("Union Pacific", "CIK0000100885/us-gaap/Assets", "2020", "total assets December 31 2020", "62,398"),
+    ],
+    "table": [
+        (["2016 Rio Summer Olympics medal table Jamaica gold silver bronze country row"], [r"Jamaica[^\n]*\| 6 \| 3 \| 2"], "2016|olympic", [W + "2016_Summer_Olympics_medal_table"]),
+        (["1988 Seoul Summer Olympics medal table Hungary country row"], [r"Hungary[^\n]*\| 11 \| 6 \| 6"], "1988|olympic", [W + "1988_Summer_Olympics_medal_table"]),
+        (["2010 Vancouver Winter Olympics medal table Canada gold silver bronze"], [r"Canada[^\n]*\| 14 \| 7 \| 5"], "2010|olympic", [W + "2010_Winter_Olympics_medal_table"]),
+        (["2014 Sochi Winter Olympics medal table Netherlands gold silver bronze"], [r"Netherlands[^\n]*\| 8 \| 7 \| 9"], "2014|olympic", [W + "2014_Winter_Olympics_medal_table"]),
+        (["1990 United States census population by state Texas population 1990"], ["16,986,510"], "census", [W + "1990_United_States_census"]),
+        (["1998 FIFA World Cup final standings Croatia goals for goals against"], [r"Croatia[^\n]*\| 11 \| 5"], "1998|fifa", [W + "1998_FIFA_World_Cup"]),
+        (["1976 Montreal Summer Olympics medal table Romania gold silver bronze"], [r"Romania[^\n]*\| 4 \| 9 \| 14"], "1976|olympic", [W + "1976_Summer_Olympics_medal_table"]),
+        (["chemical elements table tungsten melting point kelvin"], [r"3,?695"], "element|tungsten|melting", [W + "Tungsten"]),
+        (["list of tallest buildings Merdeka 118 height metres floors"], [r"678\.9"], "tallest|merdeka", [W + "Merdeka_118"]),
+        (["IANA HTTP status code registry 425 description reference"], [r"Too Early[^\n]*8470"], r"iana\.org", ["https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml"]),
+        (["IANA DNS parameters resource record types CAA value"], [r"CAA[^\n]*257"], r"iana\.org", ["https://www.iana.org/assignments/dns-parameters/dns-parameters.xhtml"]),
+        (["IANA protocol numbers registry SCTP decimal"], [r"132[^\n]*SCTP"], r"iana\.org", ["https://www.iana.org/assignments/protocol-numbers/protocol-numbers.xhtml"]),
+        (["ISO 3166 country codes table Kazakhstan alpha-3 numeric"], [r"KAZ[^\n]*398"], "3166|iso", [W + "ISO_3166-1"]),
+        (["2021 Canadian census population by province Nova Scotia population 2021"], ["969,383"], "census|statcan", [W + "2021_Canadian_census"]),
+    ],
+    "spec": [
+        rfc(5321, "SMTP maximum text line length octets", r"1000\s+octets"),
+        rfc(1035, "DNS label maximum octets and name maximum octets", r"63\s+octets", r"255\s+octets"),
+        rfc(7540, "HTTP/2 initial flow control window size octets", r"65,535"),
+        rfc(5280, "X.509 certificate serial number maximum octets", r"20\s+octets"),
+        rfc(6238, "TOTP recommended default time step size", r"30\s+seconds"),
+        rfc(7636, "PKCE code verifier minimum and maximum length characters", r"43\s+characters", r"128\s+characters"),
+        rfc(2131, "DHCP T1 T2 renewal rebinding default times duration of lease", r"0\.5", r"0\.875"),
+        rfc(9000, "QUIC minimum UDP datagram size client Initial packet", r"1200\s+bytes"),
+        rfc(8259, "JSON text exchanged encoding between systems not part of closed ecosystem", r"MUST\s+be\s+encoded\s+using\s+UTF-8"),
+        rfc(4271, "BGP suggested hold time and keepalive time default", r"90\s+seconds", r"1/3"),
+        (["PEP 8 maximum line length characters docstrings comments"], ["79", "72"], r"python\.org|pep8", ["https://peps.python.org/pep-0008/"]),
+        (["PEP 695 type parameter syntax Python version status"], [r"3\.12"], r"python\.org", ["https://peps.python.org/pep-0695/"]),
+    ],
+    "court": [
+        case("Katz v. United States", 389, 347, "(1967) opinion Fourth Amendment protects", r"people,\s+not\s+places"),
+        case("New York Times Co. v. Sullivan", 376, 254, "(1964) opinion public official defamation standard", r"reckless\s+disregard"),
+        case("Loving v. Virginia", 388, 1, "(1967) opinion freedom to marry", r"basic\s+civil\s+rights\s+of\s+man"),
+        case("Griswold v. Connecticut", 381, 479, "(1965) opinion Bill of Rights guarantees privacy", r"penumbras"),
+        case("Erie Railroad Co. v. Tompkins", 304, 64, "(1938) opinion federal common law", r"no\s+federal\s+general\s+common\s+law"),
+        case("Brady v. Maryland", 373, 83, "(1963) opinion suppression of evidence favorable to accused", r"material\s+either\s+to\s+guilt\s+or\s+to\s+punishment"),
+        (["Brown v. Board of Education 347 U.S. 483 (1954) opinion separate educational facilities"], [r"inherently\s+unequal"], COURT, ["https://www.archives.gov/milestone-documents/brown-v-board-of-education"]),
+        case("McCulloch v. Maryland", 17, 316, "(1819) opinion necessary and proper legitimate end", r"[Ll]et\s+the\s+end\s+be\s+legitimate"),
+        case("Mathews v. Eldridge", 424, 319, "(1976) opinion due process three factors", r"risk\s+of\s+an\s+erroneous\s+deprivation"),
+        case("Strickland v. Washington", 466, 668, "(1984) opinion ineffective assistance prejudice", r"reasonable\s+probability"),
+    ],
+    "newest": [
+        release("Kubernetes minor version", "January 31 2025", "official kubernetes.io blog", (2024, 12, 11), (2024, 8, 13), ["https://kubernetes.io/releases/", W + "Kubernetes"]),
+        release("Java SE feature release", "January 31 2025", "official Oracle OpenJDK", (2024, 9, 17), (2024, 3, 19), [W + "Java_version_history"]),
+        release("TypeScript version", "January 31 2025", "official TypeScript blog", (2024, 11, 22), (2024, 9, 9), ["https://devblogs.microsoft.com/typescript/announcing-typescript-5-7/", "https://devblogs.microsoft.com/typescript/announcing-typescript-5-6/"]),
+        release("Debian stable release", "January 31 2025", "official debian.org", (2023, 6, 10), (2021, 8, 14), ["https://www.debian.org/releases/", W + "Debian_version_history"]),
+        release("Elixir minor version", "January 31 2025", "official elixir-lang.org blog", (2024, 12, 19), (2024, 6, 12), ["https://elixir-lang.org/blog/2024/12/19/elixir-v1-18-0-released/", "https://elixir-lang.org/blog/2024/06/12/elixir-v1-17-0-released/"]),
+        release("Redis minor version", "October 31 2024", "official release notes", (2024, 7, 29), (2023, 7, 10), ["https://endoflife.date/redis"]),
+        release("Alpine Linux stable branch", "January 31 2025", "official alpinelinux.org", (2024, 12, 5), (2024, 5, 22), ["https://alpinelinux.org/releases/"]),
+        release("macOS major version", "March 1 2025", "official Apple", (2024, 9, 16), (2023, 9, 26), [W + "MacOS_version_history"]),
+        release("Spring Boot minor version", "January 31 2025", "official spring.io blog", (2024, 11, 21), (2024, 5, 23), ["https://endoflife.date/spring-boot"]),
+        release("Kotlin feature release", "January 31 2025", "official Kotlin releases", (2024, 11, 27), (2024, 5, 21), ["https://kotlinlang.org/docs/releases.html", "https://endoflife.date/kotlin"]),
+    ],
+    "several": [
+        (["Empire State Building opening year history", "Burj Khalifa architect who designed", "Burj Khalifa architect birth year biography"], ["1931", "Adrian Smith", "1944"], ".", [W + "Empire_State_Building", W + "Adrian_Smith_(architect)"]),
+        (["James Webb Space Telescope namesake origin of name", "birth year of the NASA administrator the James Webb Space Telescope is named for", "James Webb Space Telescope launch year"], ["Webb", "1906", "2021"], ".", [W + "James_E._Webb", W + "James_Webb_Space_Telescope"]),
+        (["Nobel Physics laureate explanation of the photoelectric effect prize year", "Eiffel Tower opening year exposition", "Oxford oldest college University College founded year"], ["Einstein", "1921", "1889", "1249"], ".", [W + "Albert_Einstein", W + "Eiffel_Tower", W + "University_College,_Oxford"]),
+        (["Nobel Literature laureate born in Aracataca Colombia", "Nobel Literature 1982 laureate birth year", "One Hundred Years of Solitude first published year"], ["Garc", "1927", "1967"], ".", [W + "Gabriel_Garc%C3%ADa_M%C3%A1rquez", W + "One_Hundred_Years_of_Solitude"]),
+        (["Mackenzie River namesake explorer", "birth year of the explorer the Mackenzie River is named after", "McGill University founded year"], ["Alexander Mackenzie", "1764", "1821"], ".", [W + "Mackenzie_River", W + "Alexander_Mackenzie_(explorer)", W + "McGill_University"]),
+        (["Guggenheim Museum New York architect", "Guggenheim Museum New York opening year", "Guggenheim New York architect birth year"], ["Frank Lloyd Wright", "1959", "1867"], ".", [W + "Solomon_R._Guggenheim_Museum", W + "Frank_Lloyd_Wright"]),
+        (["Nobel Physiology or Medicine laureates structure of DNA double helix 1962", "Nobel laureate DNA structure born in Chicago birth year"], ["Crick", "Wilkins", "Watson", "1928"], ".", [W + "James_Watson"]),
+        (["Panama Canal opening year", "Suez Canal opening year", "Suez Canal developer French diplomat birth year"], ["1914", "1869", "Lesseps", "1805"], ".", [W + "Panama_Canal", W + "Suez_Canal", W + "Ferdinand_de_Lesseps"]),
+        (["Mount Everest namesake surveyor", "birth year of the surveyor Mount Everest is named after", "first ascent of Mount Everest year"], ["George Everest", "1790", "1953"], ".", [W + "George_Everest", W + "Mount_Everest"]),
+        (["Nobel Peace Prize laureate founder of the Green Belt Movement Kenya prize year", "Green Belt Movement founder birth year"], ["Maathai", "2004", "1940"], ".", [W + "Wangari_Maathai"]),
+        (["Parker Solar Probe namesake astrophysicist", "birth year of the astrophysicist Parker Solar Probe is named for", "Parker Solar Probe launch year"], ["Eugene", "1927", "2018"], ".", [W + "Eugene_Parker", W + "Parker_Solar_Probe"]),
+        (["Metropolitan Museum of Art founded year", "Prado Museum opening year", "Prado Museum building architect"], ["1870", "1819", "Villanueva"], ".", [W + "Metropolitan_Museum_of_Art", W + "Museo_del_Prado"]),
+    ],
+    "role": [
+        roles("Amazon S3 launch review", r"amazon\.com|aws", r"(?i)0\.023|per GB", r"50 TB|5 TB|3,500", r"SSE-S3", ["https://aws.amazon.com/s3/pricing/", "https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html", "https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html", "https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingEncryption.html"]),
+        roles("Google BigQuery production review", r"google", r"1 TiB", r"100 MB|12 MB|6 hours", r"(?i)encrypt\w* [^.]{0,60}at rest|AES", ["https://cloud.google.com/bigquery/pricing", "https://cloud.google.com/bigquery/quotas", "https://cloud.google.com/bigquery/docs/encryption-at-rest"]),
+        roles("Cloudflare R2 production review", r"cloudflare", r"0\.015", r"5 (?:TiB|TB)", r"(?i)AES-256|encrypted at rest", ["https://developers.cloudflare.com/r2/pricing/", "https://developers.cloudflare.com/r2/platform/limits/", "https://developers.cloudflare.com/r2/reference/data-security/"]),
+        roles("MongoDB Atlas purchase review", r"mongodb", r"(?i)\$\s?\d+(?:\.\d+)?\s?/\s?(?:hour|hr|month)", r"(?i)16 (?:MB|mebibytes)|500 connections|maximum", r"(?i)SOC 2|encryption at rest|encrypted at rest", ["https://www.mongodb.com/pricing", "https://www.mongodb.com/docs/atlas/reference/atlas-limits/", "https://www.mongodb.com/docs/atlas/security-kms-encryption/"]),
+        roles("Heroku production review", r"heroku|salesforce", r"\$\s?(?:5|7)\b", r"(?i)512 ?MB|30 seconds", r"(?i)SOC ?2|SOC 1", ["https://www.heroku.com/pricing", "https://devcenter.heroku.com/articles/limits", "https://www.heroku.com/compliance"]),
+        roles("Amazon Kinesis Data Streams production review", r"amazon\.com|aws", r"(?i)shard hour|per GB", r"1 MB|1,000 records", r"(?i)server-side encryption|KMS", ["https://aws.amazon.com/kinesis/data-streams/pricing/", "https://docs.aws.amazon.com/streams/latest/dev/service-sizes-and-limits.html", "https://docs.aws.amazon.com/streams/latest/dev/server-side-encryption.html"]),
+    ],
+    "paper": [
+        (["\"Adam: A Method for Stochastic Optimization\" default settings alpha beta1 beta2 epsilon"], [r"0\.001", r"0\.999"], r"1412\.6980|arxiv", ["https://arxiv.org/pdf/1412.6980"]),
+        (["\"Language Models are Few-Shot Learners\" GPT-3 number of parameters largest model"], [r"175\s*(?:billion|B)"], r"2005\.14165|arxiv|neurips|nips", ["https://arxiv.org/pdf/2005.14165"]),
+        (["\"Very Deep Convolutional Networks for Large-Scale Image Recognition\" number of parameters network E millions"], ["144"], r"1409\.1556|arxiv", ["https://arxiv.org/pdf/1409.1556"]),
+        (["\"LoRA: Low-Rank Adaptation of Large Language Models\" reduction in trainable parameters GPT-3"], [r"10,000|0\.01%"], r"2106\.09685|arxiv|openreview", ["https://arxiv.org/pdf/2106.09685"]),
+        (["\"Dropout: A Simple Way to Prevent Neural Networks from Overfitting\" MNIST test error best result dropout"], [r"0\.79|0\.94|0\.95|1\.05"], r"jmlr|srivastava|toronto", ["https://jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf"]),
+        (["NIST SP 800-63B memorized secret minimum length characters subscriber chosen"], [r"(?i)(?:at\s+least|minimum of)\s+(?:8|15|eight|fifteen)"], r"nist\.gov", ["https://pages.nist.gov/800-63-3/sp800-63b.html"]),
+        (["\"The Google File System\" chunk size replicas default"], [r"64\s*MB", r"three"], r"google|gfs", ["https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf"]),
+        (["FIPS 197 Advanced Encryption Standard number of rounds AES-256"], [r"\b14\b"], r"nist\.gov|fips", ["https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.197-upd1.pdf"]),
+    ],
+}

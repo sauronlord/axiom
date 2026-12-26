@@ -331,7 +331,7 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
     main = [t for t, h in tasks.items() if h.get("original") or top and (h.get("reference") or 0) >= top - .3]  # a guess that does not exist must not end the wait for one that does
     if main:  # the document asked for matters most, so the rest get only a little longer
         await asyncio.wait(main, timeout=seconds)
-    done, late = await asyncio.wait(tasks, timeout=min(1.5 if any(h.get("original") for h in hits) else 4, max(0, seconds - (time.monotonic() - began))) if main else seconds)
+    done, late = await asyncio.wait(tasks, timeout=min((.1 if any(h.get("original") and h.get("date") and h.get("page") and h["page"].slices for h in hits) else 1.5) if any(h.get("original") for h in hits) else 4, max(0, seconds - (time.monotonic() - began))) if main else seconds)
     for t in late:
         t.cancel()
     await asyncio.gather(*late, return_exceptions=True)
@@ -443,7 +443,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         p = h.get("page")
         h["name"] = squash(scrub(p.title if p and p.title and not (h.get("original") and h["title"]) else h["title"])[0]) or h["url"]
         h["when"] = h["date"] if h.get("original") and h.get("date") else (p.date if p else None) or h.get("date")
-        docs.append([(words(h["name"]), 4), (words(urlsplit(h["url"]).path), 2), (words(p.text if p else h["snippet"])[:20000], 1)])
+        docs.append([(words(h["name"]), 4), (words(urlsplit(h["url"]).path), 2), (words(p.text[:150_000] if p else h["snippet"])[:20000], 1)])
     rel, fit = bm25(words(query), docs), bm25(role_words(role), docs)
     label = bm25(role_words(role), [d[:2] for d in docs])  # title and address: what the page is about, not what it mentions
     top_rel, top_fit, top_label = max(rel) or 1, max(fit) or 1, max(label) or 1

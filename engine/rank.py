@@ -39,9 +39,15 @@ def stem(w):
     return w[:-1] if len(w) > 4 and w[-1] in "ey" else w
 
 
+MARKS = re.compile("[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+")  # accents and other marks that combine with a letter
+
+
+GREEK = {ord(c): n for c, n in zip("αβγδεζηθικλμνξπρσςτφϕχψω", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma sigma tau phi phi chi psi omega".split())}
+
+
 def plain(text):
-    """Without accents, so Gokcen finds Gökçen."""
-    return text if text.isascii() else "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    """Without accents, so Gokcen finds Gökçen, and with β1 as beta1, the way people type it."""
+    return text if text.isascii() else MARKS.sub("", unicodedata.normalize("NFKD", text)).translate(GREEK)
 
 
 def words(text):
@@ -391,7 +397,7 @@ def score_units(page, query):
         for s in page.slices:
             for i, u in enumerate(units(s)[1]):
                 if len(u) < 200 and (m := SEPARATE.search(u)):
-                    after = m[1].lower() != "delivered"
+                    after = (m[1] or m[2]).lower() != "delivered"
                 if after:
                     aside.add((s.slice_id, i))
     main = main_statements(page, query) if accounts else ()
@@ -444,8 +450,8 @@ def score_units(page, query):
             sc *= 1.6 if heads.get(s.slice_id) else .3
         if s.slice_id in other:
             sc *= .4
-        if judged and re.match(r"(?:see|cf\.|accord|but see)\b", u, re.I):
-            sc *= .5  # points to another decision
+        if judged and CITES.match(u):
+            sc *= .4  # points to another decision
         if codes and codes & {x.strip(".,") for x in NUM.findall(u)}:
             sc *= 2.5
         if whole and s.kind == "table" and re.search(r"\bGroup (?:[A-Z]|\d|stage)\b", s.title):
@@ -461,6 +467,8 @@ def score_units(page, query):
                 sc *= .1  # an entry in the page's own table of contents
         if len(ws) < 3 and s.kind != "table" or u.startswith("- ↑"):
             sc *= .4
+        if re.search(r"(?:\. ?){6,}", u):
+            sc *= .1  # a line of a table of contents, with its row of dots
         out.append((sc, s, i))
     return sorted(out, key=lambda x: -x[0])
 
@@ -470,12 +478,22 @@ COLUMNS = {"GF": r"\bgoals (?:for|scored)\b", "GA": r"\bgoals (?:against|concede
 
 HOLDING = re.compile(r"\b(?:holdings?|held|majority opinion|court.s opinion|opinion|ruling|ruled)\b|\bv\. ", re.I)
 DECIDES = re.compile(r"\b(?:we (?:hold|conclude|therefore|think|find|reverse|affirm|cannot|reject|are (?:of (?:the )?opinion|persuaded|convinced))|is hereby|it is (?:emphatically|clear|settled)|can(?:not| hardly) be|must be|(?:the|our) constitution(?:al)? (?:requires?|forbids?|prohibits?|protects?|guarantees?)|amendment (?:requires?|forbids?|prohibits?|protects?|guarantees?))\b", re.I)
-RULES = re.compile(r"\b(?:we (?:therefore )?(?:hold|conclude)|our holding|requires? us to (?:recognize|conclude|hold)|we are (?:of the opinion|convinced)|we think it (?:clear|plain))\b", re.I)
-SEPARATE = re.compile(r"\bjustice\b[^\n]{0,120}?\b(delivered|dissenting|concurring)\b", re.I)
+RULES = re.compile(r"\b(?:we (?:(?:now|therefore|thus|accordingly|also|further|again) ){0,2}(?:hold|conclude)\b|our holding|requires? us to (?:recognize|conclude|hold)|we are (?:of the opinion|convinced)|we think it (?:clear|plain))\b", re.I)
+SEPARATE = re.compile(r"\bjustice\b[^\n]{0,120}?\b(delivered|dissenting|concurring)\b|\b(separate|dissenting|concurring) opinion of (?:mr\. |the )?(?:chief )?justice\b", re.I)
 
 
 def rank_all(page, query, dates=()):
-    """Ranks whole slices and single units together, since each says something about the other."""
+    """Ranks whole slices and single units together, since each says something about the other. The last few answers are kept with the page."""
+    kept, key = page.__dict__.setdefault("ranked", {}), (query, tuple(dates), len(page.slices))
+    if key not in kept:
+        if len(kept) > 3:
+            kept.pop(next(iter(kept)), None)
+        kept[key] = rank_page(page, query, dates)
+    out, scored = kept[key]
+    return list(out), list(scored)
+
+
+def rank_page(page, query, dates):
     q = words(query)
     qs = set(q) or {""}
     body = [words(s.content) for s in page.slices]
@@ -522,12 +540,16 @@ def short_name(title, most=60):
 SHORT = 250  # tokens: a stretch of prose this short is offered whole, since a quote from it would save little and could miss the point
 
 
-STRETCH, EXCERPT = 170, 330  # tokens: one stretch of prose, and all stretches offered together
+STRETCH, EXCERPT, MOST = 170, 330, 750  # tokens: one stretch of prose, and all stretches offered together
 
 
 def room_for(page):
-    """A short page is cheap to read anyway, so what is quoted from it must be shorter still."""
-    return max(260, min(EXCERPT, sum(s.tokens for s in page.slices) // 20))
+    """A short page is cheap to read anyway, so what is quoted from it must be shorter still. From a very long one a little more is worth it."""
+    size = sum(s.tokens for s in page.slices)
+    return max(260, min(EXCERPT, size // 20), min(MOST, size // 30))
+
+
+CITES = re.compile(r"(?:see|cf\.|accord|but see|e\. ?g\.|ibid|id\.)\b|.{0,80}\b\d+ (?:U\. ?S\.|F\. ?(?:2d|3d)|S\. ?Ct\.) \d+[^a-z]*$", re.I)
 
 
 def stretches(scored, query):
@@ -558,12 +580,24 @@ def stretches(scored, query):
                 runs.append((worth(of[i] for i in range(a, b + 1) if i in of), a, b))
         lead = subjects(s)
         for total, a, b in sorted(runs, key=lambda x: -x[0]):
-            if all(b < y[2] or a > y[3] for y in out if y[1] is s):
-                taken = {n for y in out if y[1] is s for n in range(y[2], y[3] + 1)}
-                if a == b or sum(size[a:b + 1]) < STRETCH / 2:  # room for what surrounds a lone sentence
-                    a, b = a - (a > 0 and a - 1 not in taken), b + (b + 1 < len(size) and b + 1 not in taken)
-                first = lead[a] if 0 < a - lead[a] < 4 and not taken & set(range(lead[a], a)) else a
-                out.append((total, s, first, b))
+            taken = {n for y in out if y[1] is s for n in range(y[2], y[3] + 1)}
+            if taken & set(range(a, b + 1)):  # what an earlier stretch left over, when it says something itself
+                free = [n for n in range(a, b + 1) if n not in taken]
+                best = max((n for n in free if n in of), key=of.get, default=None)
+                if best is None:
+                    continue
+                a, b = best, best
+                while a - 1 in free:
+                    a -= 1
+                while b + 1 in free:
+                    b += 1
+                total = worth(of[i] for i in range(a, b + 1) if i in of)
+            if a == b or sum(size[a:b + 1]) < STRETCH / 2:  # room for what surrounds a lone sentence
+                a, b = a - (a > 0 and a - 1 not in taken), b + (b + 1 < len(size) and b + 1 not in taken)
+            while a > 0 and a - 1 not in taken and (CITES.match(lines[a]) or CITES.match(lines[a - 1])):
+                a -= 1  # a reference to other cases stands behind the sentence it supports
+            first = lead[a] if 0 < a - lead[a] < 4 and not taken & set(range(lead[a], a)) else a
+            out.append((total, s, first, b))
     return sorted(out, key=lambda x: -x[0])
 
 
@@ -577,7 +611,7 @@ def excerpt(scored, query, room=EXCERPT, known=()):
     ranked = stretches(scored, query)
     if not ranked:
         return None
-    picked = []
+    picked, many = [], 3 + (room > 450) + (room > 600)
     _, s0, i0 = next(x for x in scored if x[1].kind == "section")
     first = next((x for x in ranked if x[1] is s0 and x[2] <= i0 <= x[3]), ranked[0])  # the best single sentence is always in it
     rest = [x for x in ranked if x is not first]
@@ -585,17 +619,19 @@ def excerpt(scored, query, room=EXCERPT, known=()):
     order = [first, *(x for x in rest if x[0] >= .3 * top)]
     if HOLDING.search(query) and (ruling := max(ranked, key=lambda x: x[0] * max(3 if RULES.search(u) else 1 if DECIDES.search(u) else 0 for u in units(x[1])[1][x[2]:x[3] + 1]))):
         room += 90
-        order = [order[0], ruling, *order[1:]]  # what the court decided belongs in it, whatever words it uses
+        order, sure = [order[0], ruling, *order[1:]], (first, ruling)  # what the court decided belongs in it, whatever words it uses
+    else:
+        sure = (first,)
     asked, told = set(words(query)) - set(known), set()
     while order:
         # After the first, a stretch counts for the words of the question that nothing picked so far has mentioned.
         x = order.pop(0) if not picked or HOLDING.search(query) else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
         told |= asked & said(x)
         _, s, a, b = x
-        if len(picked) == 3 or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
+        if len(picked) == many or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
             continue
         p = cut(s, a, b)
-        if p.tokens <= room or not picked:
+        if p.tokens <= room or any(x is y for y in sure):
             picked.append(x)
             room -= p.tokens
     return join([cut(s, a, b) for _, s, a, b in picked])
@@ -697,7 +733,7 @@ def outline(page, query, most, dates=()):
 def get_slice(page, slice_id):
     if "+" in slice_id:
         ids = slice_id.split("+")
-        parts = [get_slice(page, x) for x in ids] if len(ids) <= 4 else [None]
+        parts = [get_slice(page, x) for x in ids] if len(ids) <= 6 else [None]
         return join(parts) if all(parts) else None
     base, mark, part = slice_id.partition("~")
     s = next((s for s in page.slices if s.slice_id == base), None) or next((s for s in page.slices if s.slice_id.startswith(base + "-")), None)
