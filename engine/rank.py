@@ -963,13 +963,34 @@ def winner(page, query):
 WHOLE_SET = re.compile(r"\b(reviews|comments|replies|answers|ingredients|steps|instructions|requirements)\b", re.I)
 
 
+def beside(page, part, other, code, room=1300):
+    """A part made of the facts a role needs, with what the words of the question lead to put after it, as far as that adds something and fits."""
+    def clash(x, y):
+        (a, _, m), (b, _, n) = x.partition("~"), y.partition("~")
+        if a != b:
+            return False
+        if not m or not n or "-" not in m or "-" not in n:
+            return True
+        (p, q), (r, t) = map(int, m.split("-")), map(int, n.split("-"))
+        return p <= t and r <= q
+    have = part.slice_id.split("+")
+    more = [get_slice(page, x) for x in (other.slice_id.split("+") if other else ()) if not any(clash(x, y) for y in have)]
+    out, left = [part], room - part.tokens
+    for p in more[:12 - len(have)]:
+        if p and p.tokens <= left and sum(bool(code.search(u)) for u in p.content.split("\n")) < .3 * (p.content.count("\n") + 1):  # commands say how to set a limit, not what it is
+            out.append(p)
+            left -= p.tokens
+    return join(out) if len(out) > 1 else part
+
+
 def outline(page, query, most, dates=()):
     ranked, scored = rank_all(page, query, dates)
     order = [s for _, s in ranked]
     if (kind := broad_role(query)) is not None:
-        from .needs import KINDS, digest
+        from .needs import CODE as CODE_LINE, KINDS, digest
         met, part = digest(page, KINDS[kind]) if kind < len(KINDS) else ((), None)
         if len(met) > 1:
+            part = beside(page, part, next(iter(passages(page, query, scored)), None), CODE_LINE)
             rest = [s for s in order if s is not part and (s.kind != "section" or s.tokens >= 5 and SUFFIX.sub("", s.title) not in MINOR)][:most - 1]
             return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 70 if "~" not in s.slice_id else 150), "tokens": s.tokens} for s in [part, *rest]]
     for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored, bool(key_lines(page, query, dates)))):
