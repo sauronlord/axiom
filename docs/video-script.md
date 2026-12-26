@@ -36,9 +36,9 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 
 > "Now a research paper. The answer is one number in a table on page six."
 
-**Point at the yellow 4.49, then at the 89%. Click "Extract" on the right.**
+**Point at the yellow 4.49, then at the 98%. Click "Extract" on the right.**
 
-> "This is all the agent receives: about 38 tokens, word for word. Counting the outline too, that's 89 percent less than reading the whole paper."
+> "This is all the agent receives: about 38 tokens, word for word. Counting the outline too, that's 98 percent less than reading the whole paper."
 
 ## 5. How it works (1:45 to 2:00)
 

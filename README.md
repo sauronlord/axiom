@@ -48,6 +48,7 @@ Take a `slice_id` from the reply and send it to `/open` with the same `url`.
 question ──> /find ────> search.py  Tavily or Wikipedia, or a site's own search
                          works.py   finds the original of a cited ruling, RFC or paper
                          library.py finds a company's own report, the Wikipedia table, or the maker's release page
+                         prizes.py  finds the official Nobel page of a laureate a question only describes
                          rank.py    fit to the question and role, date, trust
 page ──────> /inspect ─> fetch.py   safe download, sign-in, time limits
                          workers.py reads large pages in helper processes
@@ -56,16 +57,18 @@ page ──────> /inspect ─> fetch.py   safe download, sign-in, time l
                          safety.py  removes hidden text and orders aimed at an AI
                          extreme.py most, least, second highest: compares a table's rows
                          facts.py   the line with the date, year, name or designer asked for
-                         rank.py    exact line first, then whole sections
+                         rank.py    first a part that holds every fact asked for, then whole sections
 slice_id ──> /open ────> one piece, word for word
 ```
+
+Agents often open only the first part listed. So when the facts stand in different places on a page, `/inspect` joins up to three word-for-word stretches, separated by `[...]`, into one part. When `/find` was asked for a role, the server remembers it for those pages, so `/inspect` with the same question shows the part that role needs. Only the last 2,000 page and question pairs are kept, in memory.
 
 | File | Job |
 | --- | --- |
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 184 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 196 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
