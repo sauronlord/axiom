@@ -579,8 +579,10 @@ def stretches(scored, query):
             if b in of:
                 runs.append((worth(of[i] for i in range(a, b + 1) if i in of), a, b))
         lead = subjects(s)
-        for total, a, b in sorted(runs, key=lambda x: -x[0]):
-            taken = {n for y in out if y[1] is s for n in range(y[2], y[3] + 1)}
+        taken, had = set(), len(out)
+        for total, a, b in sorted(runs, key=lambda x: -x[0])[:60]:  # a long section has a run for every line, and the best few are enough
+            if len(out) - had == 12:
+                break
             if taken & set(range(a, b + 1)):  # what an earlier stretch left over, when it says something itself
                 free = [n for n in range(a, b + 1) if n not in taken]
                 best = max((n for n in free if n in of), key=of.get, default=None)
@@ -598,7 +600,8 @@ def stretches(scored, query):
                 a -= 1  # a reference to other cases stands behind the sentence it supports
             first = lead[a] if 0 < a - lead[a] < 4 and not taken & set(range(lead[a], a)) else a
             out.append((total, s, first, b))
-    return sorted(out, key=lambda x: -x[0])
+            taken |= set(range(first, b + 1))
+    return sorted(out, key=lambda x: -x[0])[:60]
 
 
 def said(stretch):

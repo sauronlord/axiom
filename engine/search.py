@@ -20,7 +20,7 @@ from .page import parse_date, squash
 from .prizes import laureates
 from .rank import ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, subject_of, role_topic, role_words, trust, words
 from .safety import scrub
-from .works import referenced, titled
+from .works import issued, referenced, titled
 
 log = logging.getLogger("engine")
 READ_SECONDS = 9
@@ -273,6 +273,10 @@ def makers(name, hits):
 
 async def first_hand(client, query, topic, days, more=""):
     """Pages by the organisation or place the question names, since it knows its own dates, prizes and prices best."""
+    if rule := not topic and issued(query):
+        number, site = rule
+        near = re.compile(rf"(?<!\d){re.escape(number)}(?!\d)", re.I)
+        return [h | {"own": site} | ({"original": True} if near.search(h["url"] + " " + h["title"]) else {}) for h in await web_search(client, f"{query} site:{site}", days) if ("." + (urlsplit(h["url"]).hostname or "")).endswith("." + site)][:4]
     if not topic and not asked_kinds(query) and not FIRST_HAND.search(query):
         return []
     name = topic and max(phrases(query), key=len, default="")  # "AWS Lambda pricing price cost", without the rest of the question
@@ -383,7 +387,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
                                                        first_hand(fetcher.client, query, role_topic(role) or "", max_age_days, role_topic(role, 1) or ""), *asks)
         lists = [l for l in lists if isinstance(l, list)]
         hits = referenced(query) + (prize or []) + (paper if isinstance(paper, list) else []) + (report if isinstance(report, list) else []) + (news if isinstance(news, list) else [])
-        if not hits and not role:
+        if not hits and not role and not re.search(r"[\"“][^\"“”]{12,}[\"”]", query):
             hits = encyclopedia(query)
         if isinstance(own, list) and not report and not news:
             hits += own

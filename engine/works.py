@@ -31,7 +31,7 @@ def referenced(query):
 
 
 async def titled(client, query):
-    """A paper named by its exact title in quotes, from arXiv."""
+    """A paper named by its exact title in quotes, from arXiv, or else from wherever OpenAlex knows a free copy."""
     flat = lambda t: re.sub(r"\W+", " ", t.lower()).strip()
     m = QUOTED.search(query)
     if not m or len(m[1].split()) < 3:
@@ -42,4 +42,30 @@ async def titled(client, query):
         if e.title and e.id and flat(e.title.text) == flat(m[1]):
             paper = re.sub(r"v\d+$", "", e.id.text.strip().split("/abs/")[-1])
             return [{"url": f"https://arxiv.org/pdf/{paper}", "title": " ".join(e.title.text.split()), "snippet": e.summary.text if e.summary else "", "original": True}]
+    r = await client.get("https://api.openalex.org/works", timeout=5, params={"filter": "title.search:" + flat(m[1]), "per-page": 5, "select": "title,cited_by_count,best_oa_location,primary_location"})
+    r.raise_for_status()
+    same = [w for w in r.json().get("results", []) if w.get("title") and flat(w["title"]) == flat(m[1])]
+    for w in sorted(same, key=lambda w: -w["cited_by_count"]):
+        places = [p for p in (w["best_oa_location"], w["primary_location"]) if p]
+        if url := next((u for k in ("pdf_url", "landing_page_url") for p in places if (u := p.get(k)) and "doi.org" not in u), None):
+            return [{"url": url, "title": w["title"], "snippet": "", "original": True}]
     return []
+
+
+# Documents known by a number, and the site of the body that issues them.
+ISSUED = [(re.compile(p), site) for p, site in (
+    (r"\b(?:NIST )?SP (\d{3,4}-\d+\w?)|\bFIPS (?:PUB )?(\d{2,3}(?:-\d)?)|\bNISTIR (\d{4})", "nist.gov"),
+    (r"\b(?:Regulation|Directive) \((?:EU|EC)\) (?:No )?(\d+/\d+)", "eur-lex.europa.eu"),
+    (r"\b\d+ (?:CFR|C\.F\.R\.) (?:Part |§ ?)?(\d+(?:\.\d+)?)", "ecfr.gov"),
+    (r"\b\d+ (?:USC|U\.S\.C\.) (?:§ ?)?(\d+\w*)", "law.cornell.edu"),
+    (r"\bIRS (?:Publication|Form|Topic) (\d+[\w\-]*)", "irs.gov"),
+    (r"\b(?:WCAG|XML|CSS|HTML|SVG) (\d(?:\.\d)?)\b", "w3.org"),
+    (r"\bCVE-(\d{4}-\d+)", "nvd.nist.gov"))]
+
+
+def issued(query):
+    """(number, site) of a standard, rule or form the question names, or None."""
+    for rx, site in ISSUED:
+        if m := rx.search(query):
+            return next(g for g in m.groups() if g).lower(), site
+    return None

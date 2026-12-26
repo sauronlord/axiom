@@ -14,7 +14,7 @@ from bench.sources import keeping, remember
 from engine.page import tokens
 
 LEAN = {"filing", "table", "spec", "court", "paper"}  # for these the reply must be a small share of the page
-SHARE = .15
+SHARE = {"filing": .15, "table": .15}  # and a quarter for prose, whose pages are shorter
 HELD = (1, 3)  # places in each five that are held out
 
 
@@ -119,7 +119,7 @@ async def play(part, groups, verbose, live):
                 size, slow = sum(r[1] for r in rows), max(r[2] for r in rows)
                 if g in LEAN and not wrong:
                     whole = max((tokens(server.app.state.fetcher.cache[k][1].text) for k in list(server.app.state.fetcher.cache) if any(u.split("#")[0] == k[0] for u, _ in text)), default=0) if hasattr(server.app.state, "fetcher") else 0
-                    if whole and size > max(SHARE * whole, 400):
+                    if whole and size > max(SHARE.get(g, .25) * whole, 400):
                         wrong.append(f"too much {size}/{whole}")
                 if slow > 20:
                     wrong.append(f"slow {slow:.0f}s")

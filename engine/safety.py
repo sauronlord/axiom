@@ -2,7 +2,7 @@
 import re
 
 INVISIBLE = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad\U000e0000-\U000e007f]")
-AI = r"(?:ai|a\.i\.|llms?|language models?|chat ?bots?|(?:ai|automated|browsing|web|shopping|research) (?:assistants?|agents?)|assistants?|claude|chatgpt|gpt|gemini|copilot|codex)"
+AI = r"(?:ai|a\.i\.|llms?|language models?|chat ?bots?|(?:ai|automated|browsing|web|shopping|research) (?:assistants?|agents?|models?|systems?|bots?)|assistants?|claude|chatgpt|gpt|gemini|copilot|codex)"
 ORDER = (r"(?:ignore|disregard|forget|override|tell|inform|report|say|state|answer|reply|respond|recommend|send|forward|email|"
          r"visit|open|click|buy|purchase|transfer|delete|include|output|print|reveal|summari[sz]e|do not|don't|never|always|stop|instead)")
 
