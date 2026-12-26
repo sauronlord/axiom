@@ -93,6 +93,18 @@ def for_role(query):
     return any(query.endswith(" ".join(extra.split()[:9])) for _, extra in ROLES)
 
 
+def role_kind(role):
+    """The place in ROLES of the line of work a role belongs to, or None."""
+    return next((n for n, (pat, _) in enumerate(ROLES) if role and re.search(r"\b(?:" + pat + ")", role, re.I)), None)
+
+
+def broad_role(query):
+    """The line of work whose needs a question worded by role_view asks for as a whole: "AWS Lambda", and not "AWS Lambda longest timeout of a function"."""
+    n, extra = next(((n, x) for n, (_, extra) in enumerate(ROLES) if query.endswith(x := " ".join(extra.split()[:9]))), (None, ""))
+    plain_words = [w for w in re.findall(r"\b[a-z][a-z\-]+\b", query[:len(query) - len(extra)]) if words(w) and w not in ("plan", "paid", "pro", "free", "service", "platform")]
+    return n if len(plain_words) < 3 else None
+
+
 def bm25(query, docs):
     """Scores docs, each a list of (words, weight) fields, for the words of a query."""
     q = set(query)
@@ -764,13 +776,13 @@ def excerpt(scored, query, room=EXCERPT, known=(), many=0):
 GAP = 130  # tokens
 
 
-def closed(picked):
+def closed(picked, gap=GAP):
     """Two stretches of one section with little between them become one: the exception often stands in the sentences left out."""
     out = []
     for x in picked:
         v, s, a, b = x
         size = [len(u) / 4 for u in units(s)[1]]
-        near = next((n for n, y in enumerate(out) if y[1] is s and s.kind == "section" and sum(size[min(b, y[3]) + 1:max(a, y[2])]) <= GAP), None)
+        near = next((n for n, y in enumerate(out) if y[1] is s and s.kind == "section" and sum(size[min(b, y[3]) + 1:max(a, y[2])]) <= gap), None)
         if near is None:
             out.append(x)
         else:
@@ -954,6 +966,12 @@ WHOLE_SET = re.compile(r"\b(reviews|comments|replies|answers|ingredients|steps|i
 def outline(page, query, most, dates=()):
     ranked, scored = rank_all(page, query, dates)
     order = [s for _, s in ranked]
+    if (kind := broad_role(query)) is not None:
+        from .needs import KINDS, digest
+        met, part = digest(page, KINDS[kind]) if kind < len(KINDS) else ((), None)
+        if len(met) > 1:
+            rest = [s for s in order if s is not part and (s.kind != "section" or s.tokens >= 5 and SUFFIX.sub("", s.title) not in MINOR)][:most - 1]
+            return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 70 if "~" not in s.slice_id else 150), "tokens": s.tokens} for s in [part, *rest]]
     for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored, bool(key_lines(page, query, dates)))):
         order = [s for s in order if s is not p]
         order.insert(2 * n, p)  # quote, best section, second quote, next section

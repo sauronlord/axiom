@@ -576,7 +576,7 @@ def parse_html(html, url):
     low = text.lower()
     page.signals = {
         "headed": page.signals.get("headed", False),
-        "thin": shell or n_scripts > 0 and main < 300,  # worth a look in a real browser
+        "thin": shell or n_scripts > 0 and (main < 300 or unfilled(page)),  # worth a look in a real browser
         "size": main,
         "affiliate": len(re.findall(r"affiliate links?|affiliate disclosure|sponsored (?:post|content|by)|we (?:may )?earn (?:a |an )?(?:small )?(?:affiliate )?commission|promo code|coupon code", low)),
         "tested": len(re.findall(r"\b(?:we|i) (?:measured|tested|benchmarked|ran|timed|compared)\b|\bmethodology\b|\bp9[59]\b|\braw (?:data|results)\b", low)),
@@ -584,6 +584,21 @@ def parse_html(html, url):
         "author": bool(soup.find(attrs={"rel": "author"}) or soup.find("meta", attrs={"name": "author"})),
     }
     return finish(page)
+
+
+def unfilled(page):
+    """True when most tables list names whose values are blank: a script writes them in later."""
+    full = blank = 0
+    for s in page.slices:
+        if s.kind == "table":
+            rows = [[c.strip() for c in x.strip().strip("|").split("|")] for x in s.content.split("\n")]
+            for r in rows[2:]:
+                if 1 < len(r) < 5 and re.search(r"\w", r[0]):
+                    if any(re.search(r"\w", c) for c in r[1:]):
+                        full += 1
+                    else:
+                        blank += 1
+    return blank >= 8 and blank > full
 
 
 def md_table(lines):
