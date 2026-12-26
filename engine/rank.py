@@ -545,7 +545,9 @@ def trust(page):
         t += .03
     if page.date:
         t += .04
-    t += min(.12, .05 * s.get("tested", 0))
+    t += min(.16, .1 * s.get("tested", 0))
+    if not s.get("tested") and re.search(r"\b(?:top|best) \d+\b|\b\d+ (?:best|top)\b|\bcompared by experts\b", page.title, re.I):
+        t -= .12  # a ranked list that shows no measurement of its own
     t -= min(.3, .1 * s.get("affiliate", 0))
     t -= min(.15, .05 * s.get("user", 0))
     codes = {w["code"] for w in page.warnings}

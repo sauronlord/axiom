@@ -1,4 +1,4 @@
-"""Plays the engine as a plain agent does: python bench/agent.py [version|two|table|filing|claim] [-v]
+"""Plays the engine as a plain agent does: python bench/agent.py [version|two|table|filing|claim] [held-out] [-v]
 
 For each question the agent makes one or more short keyword searches. For each it inspects the first three results with the same
 words and opens only the first part of each. A question is solved when every fact stands in what was opened. The questions are our
@@ -72,8 +72,45 @@ TASKS = {
 }
 
 
+# Written after the engine was tuned on the questions above, and never used to change it.
+HELD_OUT = {
+    "version": [
+        (newest("Go feature version", "January 31 2025", "official Go blog"), [day(2024, 8, 13), day(2024, 2, 6)]),
+        (newest("Django feature version", "January 31 2025", "official djangoproject.com"), [day(2024, 8, 7), day(2023, 12, 4)]),
+        (newest("Ruby 3.x feature version", "January 31 2025", "official ruby-lang.org"), [day(2024, 12, 25), day(2023, 12, 25)]),
+        (newest("Ubuntu LTS release", "January 31 2025", "official Ubuntu release notes"), [day(2024, 4, 25), day(2022, 4, 21)]),
+        (newest("MongoDB major version", "January 31 2025", "official mongodb.com"), [r"2024", r"2023"]),
+    ],
+    "two": [
+        (["Guggenheim Museum New York architect design", "biography birth year of the architect who designed the Guggenheim Museum in New York", "Brooklyn Bridge opening year bridge history"], ["Wright", "1867", "1883"]),
+        (["Magellan spacecraft NASA namesake origin of name", "birth year of the explorer the Magellan spacecraft is named for", "Voyager 1 NASA launch year mission history"], ["Ferdinand", "1480", "1977"]),
+        (["Rubik's Cube inventor namesake", "Musée Rodin officially opened as museum year history"], ["Ern", "1919"]),
+        (["Gateway Arch St. Louis architect design", "biography birth year of the architect who designed the Gateway Arch", "Yale University year founded history"], ["Saarinen", "1910", "1701"]),
+    ],
+    "table": [
+        (["2004 Athens Summer Olympics overall medal table Australia gold silver bronze country row"], [r"Australia[^\n]*\| 17 \| 16 \| 17"]),
+        (["2006 FIFA World Cup final standings all rounds Italy GF goals for GA"], [r"Italy[^\n]*\| 12 \| 2 \|"]),
+        (["2010 United States census state rankings Texas population 2010"], [r"Texas[^\n]*25,145,561"]),
+        (["2021 Canadian census population by province and territory Ontario population 2021"], [r"Ontario[^\n]*14,223,942"]),
+    ],
+    "filing": [
+        (["Costco Wholesale FY2022 Form 10-K Consolidated Balance Sheets Merchandise inventories August 28 2022"], ["17,907"]),
+        (["The Procter & Gamble Company FY2022 Form 10-K Consolidated Balance Sheets Goodwill June 30 2022"], ["39,700"]),
+        (["Intel Corporation FY2021 Form 10-K Consolidated Balance Sheets total assets December 25 2021"], ["168,406"]),
+        (["Starbucks fiscal 2022 annual report Consolidated Balance Sheets total current assets October 2 2022"], ["7,018"]),
+    ],
+    "claim": [
+        (["Brandenburg v. Ohio 395 U.S. 444 (1969) opinion advocacy of force imminent lawless action holding"], [r"imminent\s+lawless\s+action"]),
+        (["Terry v. Ohio 392 U.S. 1 (1968) majority opinion police stop and frisk reasonable search for weapons holding"], [r"reasonable\s+search|armed\s+and\s+(?:presently\s+)?dangerous"]),
+        (["Gideon v. Wainwright, 372 U.S. 335 (1963) majority opinion right to counsel poor defendant fair trial"], [r"cannot be assured a fair\s+trial"]),
+        (["Youngstown Sheet & Tube Co. v. Sawyer 343 U.S. 579 (1952) majority opinion President power to seize steel mills"], [r"must stem\s+either\s+from|cannot stand|cannot be sustained|entrusted\s+the\s+law"]),
+    ],
+}
+
+
 async def main(kinds, verbose):
     search.PROVIDERS = [remember(p) for p in search.PROVIDERS]
+    tasks = HELD_OUT if "held-out" in sys.argv else TASKS
     f, room = Fetcher(), asyncio.Semaphore(3)
 
     async def ask(q, log):
@@ -106,8 +143,8 @@ async def main(kinds, verbose):
             missing = [x for x in facts if not any(re.search(x, t) for t in text)]
             return missing, sum(s for s, _, _ in got), max(x[2] for x in got), log
     for kind in kinds:
-        out = await asyncio.gather(*(play(*t) for t in TASKS[kind]))
-        for (asks, _), (missing, size, took, log) in zip(TASKS[kind], out):
+        out = await asyncio.gather(*(play(*t) for t in tasks[kind]))
+        for (asks, _), (missing, size, took, log) in zip(tasks[kind], out):
             if verbose:
                 print(("SOLVED" if not missing else "MISSED"), size, asks[0][:80], "" if not missing else f"no {[m[:22] for m in missing]}")
                 print("\n".join(log) if missing or "-a" in sys.argv else "", end="\n" if missing else "")
