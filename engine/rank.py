@@ -443,13 +443,20 @@ def short_name(title, most=60):
     return last if len(last) <= most else last[:most - 3].rsplit(" ", 1)[0] + "..."
 
 
+SHORT = 250  # tokens: a stretch of prose this short is offered whole, since a quote from it would save little and could miss the point
+
+
 def passages(page, query, scored, most=2):
     out, used, rows = [], set(), Names(page, query).rows
     top = scored[0][0] if scored else 0
     for sc, s, i in scored:
         if len(out) == most or sc < .45 * top:
             break
-        if s.tokens < 60 or (s.slice_id, i) in used:
+        if (s.slice_id, i) in used:
+            continue
+        if s.tokens < (60 if s.kind == "table" else SHORT):
+            out.append(s)
+            used |= {(s.slice_id, n) for n in range(len(units(s)[1]))}
             continue
         head, body = units(s)
         if s.kind == "table" and i == 0 and head and body[0].split("|")[1:2] == next((h for h in head if h.startswith("|")), "").split("|")[1:2]:
@@ -487,6 +494,7 @@ def outline(page, query, most, dates=()):
     ranked, scored = rank_all(page, query, dates)
     order = [s for _, s in ranked]
     for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored)):
+        order = [s for s in order if s is not p]
         order.insert(2 * n, p)  # quote, best section, second quote, next section
     if best := winner(page, query):
         order.insert(0, best)

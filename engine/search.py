@@ -272,7 +272,7 @@ async def read_all(fetcher, hits, account, seconds, tell=quiet):
         return
     began = time.monotonic()
     top = max((h.get("reference") or 0 for h in hits), default=0)
-    main = [t for t, h in tasks.items() if h.get("original") or top and h.get("reference") == top]
+    main = [t for t, h in tasks.items() if h.get("original") or top and (h.get("reference") or 0) >= top - .3]  # a guess that does not exist must not end the wait for one that does
     if main:  # the document asked for matters most, so the rest get only a little longer
         await asyncio.wait(main, timeout=seconds)
     done, late = await asyncio.wait(tasks, timeout=min(1.5 if any(h.get("original") for h in hits) else 4, max(0, seconds - (time.monotonic() - began))) if main else seconds)
@@ -342,8 +342,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             await read_all(fetcher, [own], account, min(5, left()))
             if own.get("page") and person(own["page"]):
                 hits.append(own | {"person": who})
-    listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b")
-    hits = [h for h in hits if not h.get("reference") or h.get("page") and not listing.search(h["page"].text[:700])]  # a guessed article that could not be opened
+    listing = re.compile(r"\b(?:may|can|most (?:often|commonly)) (?:also )?refers? to\b|\bDisambiguation pages\b")
+    hits = [h for h in hits if not h.get("reference") or h.get("page") and not listing.search(h["page"].text[:700] + h["page"].text[-3000:])]  # a guessed article that could not be opened
     hits = [h for h in hits if h.get("error") not in ("not_found", "blocked", "unsupported") or h.get("snippet") and h["error"] == "blocked"]
     hits = same_text(hits)
     if not hits:
@@ -385,7 +385,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         t = trust(p) if p else .35
         if h.get("original") and p:
             t = max(t, .9)
-        score = rel[i] / top_rel + .25 * (1 - i / len(hits)) + .5 * t
+        score = rel[i] / top_rel + .25 * (1 - i / len(hits)) + (.9 if search_url else .5) * t
         if role:
             score += (1 if search_url else .5) * fit[i] / top_fit + .6 * label[i] / top_label
         if age is not None:

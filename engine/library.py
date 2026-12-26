@@ -162,7 +162,7 @@ BUILT = "Bridge|Tower|Museum|Memorial|Monument|Cathedral|Palace|Telescope|Stadiu
 def encyclopedia(query):
     """Articles that may exist about the things a question names, likeliest first. One that does not exist is dropped when it is opened."""
     best, keys = {}, {k.lower() for k in KEYS.findall(query)}
-    names = [x for n in phrases(query) for x in dict.fromkeys((n, re.sub(r"(?: (?:[A-Z]{3,}|Inc\.?|National|U\.S\.))+$", "", n), re.sub(rf"\b({BUILT})(?: [A-Z][\w.]*)+$", r"\1", n)))]  # "James Webb Space Telescope NASA", "Tower Bridge London"
+    names = [x for n in phrases(query) for x in dict.fromkeys((n, re.sub(r"(?: (?:[A-Z]{3,}|Inc\.?|National|U\.S\.))+$", "", n), re.sub(rf"^(.*\b(?:{BUILT}))(?: [A-Z][\w.]*)+$", r"\1", n)))]  # "James Webb Space Telescope NASA", "Tower Bridge London"
     for n in names:
         short = re.search(r"\b(?:19|20)\d\d [A-Z].*", n)  # "Rio 2016 Summer Olympics" is listed as "2016 Summer Olympics"
         moved = re.fullmatch(r"(.+?) ((?:19|20)\d\d)", n)

@@ -77,6 +77,7 @@ class Open(Call):
 @asynccontextmanager
 async def life(app):
     app.state.fetcher = Fetcher()
+    app.state.fetcher.workers.start()
     yield
     await app.state.fetcher.close()
 

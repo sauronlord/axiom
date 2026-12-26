@@ -71,6 +71,7 @@ def test_articles_guessed_from_keyword_searches():
     def titles(q):
         return [h["title"] for h in encyclopedia(q)]
     assert titles("1988 Seoul Summer Olympics overall medal table Hungary")[0] == "1988 Summer Olympics medal table"
+    assert "Tower Bridge" in titles("Tower Bridge London opening year") and "Tower" not in titles("Tower Bridge London opening year")
     assert "James Webb Space Telescope" in titles("James Webb Space Telescope NASA launch year")
 
 
@@ -92,3 +93,9 @@ def test_a_known_release_day_points_at_its_line():
     o = outline(p, "previous to latest Zed LTS release line as of June 1, 2025", 6, [("20", "2023-04-18")])
     assert "Apr 18, 2023" in get_slice(p, o[0]["slice_id"]).content
     assert outline(p, "Zed names", 6, []) and outline(p, "Zed names", 6, [("20", "1999-01-01")])
+
+
+def test_a_short_part_is_offered_whole_and_first():
+    p = page("<h1>Pump trips</h1><p>14 replies. Page 1 of 2.</p><p>Reply 1. Clean the inlet screen.</p><p>Reply 2. Leave the setting at 9 A.</p><h2>Rules</h2><p>" + "Please be kind to other people when you write replies here. " * 40 + "</p>", "Pump trips")
+    text = first(p, "pump trips replies page")
+    assert "Page 1 of 2" in text and "9 A" in text

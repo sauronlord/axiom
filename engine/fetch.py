@@ -15,6 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .page import Page, parse_html, parse_pdf, parse_text
+from .workers import Workers
 
 log = logging.getLogger("engine")
 MAX_BYTES = 40_000_000
@@ -31,6 +32,9 @@ class EngineError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code, self.message = code, message
+
+    def __reduce__(self):  # so that it survives the trip back from a helper process
+        return type(self), (self.code, self.message)
 
 
 async def check_url(url):
@@ -60,6 +64,7 @@ class Fetcher:
     def __init__(self):
         from .browser import Browser
         self.cache, self.jars, self.locks, self.interim, self.going, self.jobs, self.browser = {}, {}, {}, {}, {}, {}, Browser()
+        self.workers = Workers()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), headers={
             "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,application/pdf,text/markdown,*/*;q=0.5",
             "Accept-Language": "en"}, limits=httpx.Limits(max_connections=60))
@@ -69,6 +74,7 @@ class Fetcher:
             job.cancel()
         await self.client.aclose()
         await self.browser.close()
+        self.workers.stop()
 
     async def raw(self, url, account=None, method="GET", data=None, jar=None, until=None, job=None):
         """Follows redirects by hand so every hop is checked and cookies stay on their origin.
@@ -184,7 +190,7 @@ class Fetcher:
             raise EngineError("internal", f"The page could not be fetched ({type(e).__name__}).")
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
-        page = await asyncio.to_thread(self.parse, final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
+        page = await self.workers.run(self.parse, len(body), final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
         if page.signals.get("thin") and status < 400 and (left := min(8, 16 - (time.monotonic() - began))) > 2:
             self.interim[key] = page  # used if the caller runs out of time first
             page = await self.rendered(final, page, account, jar, left)
@@ -222,7 +228,7 @@ class Fetcher:
                 raise TimeoutError
             final, html = job.result()
             await check_url(final)
-            page = await asyncio.to_thread(parse_html, html, final)
+            page = await self.workers.run(parse_html, len(html), html, final)
         except Exception as e:
             log.warning("browser could not read a page: %s", type(e).__name__)
             return plain
