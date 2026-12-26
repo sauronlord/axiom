@@ -190,7 +190,8 @@ class Fetcher:
             raise EngineError("internal", f"The page could not be fetched ({type(e).__name__}).")
         if status in (404, 410):
             raise EngineError("not_found", f"The site says this page does not exist (HTTP {status}).")
-        page = await self.workers.run(self.parse, len(body), final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
+        # A long PDF shares its pages between helpers of its own.
+        page = await self.workers.run(self.parse, 0 if body[:5] == b"%PDF-" else len(body), final, ctype, body, enc, max(3, 15 - (time.monotonic() - began)))
         if page.signals.get("thin") and status < 400 and (left := min(8, 16 - (time.monotonic() - began))) > 2:
             self.interim[key] = page  # used if the caller runs out of time first
             page = await self.rendered(final, page, account, jar, left)

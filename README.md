@@ -50,10 +50,12 @@ question ──> /find ────> search.py  Tavily or Wikipedia, or a site's
                          library.py finds a company's own report, the Wikipedia table, or the maker's release page
                          rank.py    fit to the question and role, date, trust
 page ──────> /inspect ─> fetch.py   safe download, sign-in, time limits
+                         workers.py reads large pages in helper processes
                          browser.py headless Chromium, only when a page is built by scripts
                          page.py    sections, tables, charts, dates, "outdated" notices
                          safety.py  removes hidden text and orders aimed at an AI
                          extreme.py most, least, second highest: compares a table's rows
+                         facts.py   the line with the date, year, name or designer asked for
                          rank.py    exact line first, then whole sections
 slice_id ──> /open ────> one piece, word for word
 ```
@@ -63,7 +65,7 @@ slice_id ──> /open ────> one piece, word for word
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 163 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 183 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
@@ -76,15 +78,17 @@ Real public pages, last run on 26 December 2026. Pages change, so your numbers m
 
 | What was checked | Result | Command |
 | --- | --- | --- |
+| **As a plain agent works:** short keyword searches, first three results, first piece of each only, on 21 questions written after tuning | 18 of 21. The version before this work: 12 of 21 | `bench/agent.py held-out` |
+| The same on the 34 questions used for tuning | 33 of 34. The version before: 18 of 34 | `bench/agent.py` |
 | Hard formats (PDF tables, big tables, long specs): answer in the first piece | 10 of 11 | `bench/probe.py` |
 | The same, on pages picked after tuning | 6 of 8 | `bench/probe.py holdout` |
 | Near-identical names: the line is about the right thing | 56 of 57 after fixes. The last 19 scored 15 on the first try | `bench/names.py`, then `second`, then `third` |
 | `/find` puts the right page first | 17 of 20, and 19 of 20 in the top three | `bench/sources.py`, then `holdout` |
 | Company reports: right report first, and the figure in the first three pieces | 8 of 8, and 8 of 8 | `bench/kinds.py filing` |
-| Big public tables: right source first, and the row in the first piece | 7 of 8, and 7 of 8 (8 and 8 on another run, as it depends on which site answers in time) | `bench/kinds.py table` |
+| Big public tables: right source first, and the row in the first piece | 8 of 8, and 8 of 8 | `bench/kinds.py table` |
 | Newest versions on a given day: maker's site first, and both dates in the first three pages | 7 of 7, and 6 of 7 | `bench/kinds.py version` |
-| Questions that need two pages: right source first, and all facts in the first three pages | 4 of 4, but only 1 of 4 | `bench/kinds.py two` |
-| Tokens saved against the whole page | 70% to 98% on 13 pages, with the answer in the first two pieces every time | `bench/measure.py 8787`, then `holdout` |
+| Questions that need two pages: right source first, and all facts in the first three pages | 4 of 4, and 4 of 4 | `bench/kinds.py two` |
+| Tokens saved against the whole page | 91% to 99% on 13 pages, with the answer in the first two pieces every time | `bench/measure.py 8787`, then `holdout` |
 
 Run each with `.venv/bin/python`. `measure.py` needs the server running, and one of its 14 links now returns "not found", so 13 are counted.
 

@@ -751,8 +751,10 @@ def read_long(data, n, seconds):
     """Shares a long PDF between processes. Returns what was read in time, in page order."""
     global POOL
     from concurrent.futures import ProcessPoolExecutor, wait
+
+    from .workers import leave_with
     if POOL is None:
-        POOL = ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 4) // 2)))
+        POOL = ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 4) // 2)), initializer=leave_with, initargs=(os.getpid(),))
     jobs = [POOL.submit(read_pages, data, a, min(n, a + 16)) for a in range(0, n, 16)]
     done, late = wait(jobs, timeout=seconds)
     for j in late:

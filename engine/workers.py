@@ -3,10 +3,21 @@ import asyncio
 import logging
 import multiprocessing
 import os
+import threading
+import time
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
 
 log = logging.getLogger("engine")
 BIG = 100_000  # bytes; smaller pages are read faster than they are handed over
+
+
+def leave_with(parent):
+    """Runs in each helper: ends it when the program that started it is gone, however that ended."""
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(1)
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
 
 
 class Workers:
@@ -17,7 +28,7 @@ class Workers:
     def start(self):
         """Starts the helpers ahead of the first search."""
         if self.most and not self.pool:
-            self.pool = ProcessPoolExecutor(self.most, mp_context=multiprocessing.get_context("spawn"))
+            self.pool = ProcessPoolExecutor(self.most, mp_context=multiprocessing.get_context("spawn"), initializer=leave_with, initargs=(os.getpid(),))
             for _ in range(self.most):
                 self.pool.submit(warm).add_done_callback(lambda f: f.cancelled() or f.exception())
 
@@ -54,7 +65,5 @@ class Workers:
 
 
 def warm():
-    import time
-
     from . import fetch  # noqa: F401  (loading it is the slow part)
     time.sleep(.2)  # long enough that every helper gets one of these
