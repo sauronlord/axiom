@@ -889,7 +889,8 @@ def passages(page, query, scored, direct=False, most=2):
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
         if s.kind == "table" and not out and not direct and not ASKS_TABLE.search(query) and not asks_column(query) and p.tokens < STRETCH:
             # Not a question about a table, so what the text says about it belongs beside the row.
-            if (more := excerpt(scored, query, room_for(page))) and "~" in more.slice_id:
+            said = max((x for x, t, _ in scored if t.kind == "section"), default=0)
+            if said >= .3 * sc and (more := excerpt(scored, query, room_for(page) - p.tokens // 2)) and "~" in more.slice_id:
                 parts = more.slice_id.split("+")[:2]
                 p = join([p, *(get_slice(page, x) for x in parts)])
                 out.append(p)
@@ -976,6 +977,18 @@ def best_line(page, query, s):
     """The row or sentence of this slice that fits the question best."""
     base, body = s.slice_id.partition("~")[0], set(units(s)[1])
     return next((u for _, t, i in rank_all(page, query)[1] if t.slice_id == base and (u := units(t)[1][i]) in body), "")
+
+
+def long_lines(page):
+    if "long_lines" not in page.__dict__:
+        page.__dict__["long_lines"] = {u for s in page.slices if s.kind == "section" for u in s.content.split("\n") if len(u) > 60}
+    return page.__dict__["long_lines"]
+
+
+def repeats(page, other):
+    """True for a page that says what the other says, word for word: a mirror, or the same manual for another version."""
+    a, b = long_lines(page), long_lines(other)
+    return len(a) > 5 and len(a & b) >= .6 * len(a)
 
 
 RANKED_LIST = re.compile(r"\b(?:top|best) \d+\b|\b\d+ (?:best|top)\b|\bcompared by experts\b", re.I)
