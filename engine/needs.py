@@ -228,9 +228,9 @@ def kind_of_page(url, kind, query):
     last = [spaced(x) for x in segments[-2:]]
     if not any(TYPE[kind].search(x) for x in last) or kind == "engineering" and last and OTHER_LIMITS.search(last[-1]):
         return 0
-    before = {w for x in segments[:-2] for w in re.findall(r"[^\W\d_]+", spaced(x)) if not TYPE[kind].search(w) and not PLAIN.match(w)}
+    before = {w for x in segments[:-2] for w in re.findall(r"[^\W_]*[^\W\d_][^\W_]*", spaced(x)) if not TYPE[kind].search(w) and not PLAIN.match(w)}
     asked = set(words(query)) | {w for x in re.findall(r"[^\W_]+", query) for w in words(x)}
-    extra = {w for x in last for w in re.findall(r"[^\W\d_]+", x) if not TYPE[kind].search(w) and not PLAIN.match(w) and not set(words(w)) <= asked}
+    extra = {w for x in last for w in re.findall(r"[^\W_]*[^\W\d_][^\W_]*", x) if not TYPE[kind].search(w) and not PLAIN.match(w) and not set(words(w)) <= asked}
     before = {w for w in before if not set(words(w)) <= asked}
     return max(.2, 1 - .45 * len(extra) - .04 * min(5, len(before)))
 

@@ -495,6 +495,8 @@ def telling(out, query, most=6):
 
 def worth_reading(out):
     """Without pages whose first part repeats that of a better one, and, once two of the maker's pages are in hand, without other people's."""
+    if len(own := [x for x in out if not x[1].get("sibling")]) > 1:
+        out = own  # another product's prices are worse than none
     kept, told, rest, seen = [], [], list(out), set()
     while rest:  # after the best page, one that meets needs no page so far has met goes before one a little better
         x = rest.pop(max(range(len(rest)), key=lambda n: rest[n][0] + (.25 * len(set(rest[n][1].get("met") or ()) - seen) if kept else 0)))
@@ -796,6 +798,7 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             score -= .1 * bool(re.search(r"^/(?:[a-z]{2}-(?!us)[a-z]{2}|in|uk|au|ca|gb)/", urlsplit(h["url"]).path, re.I))  # the page for one country
             score += (1.2 if mine else .4) * len(met) / len(NEEDS[work]) + (1.8 * fits if mine else 0) - .9 * aside(h["url"]) - (0 if whose else .1 if fits == 1 else .7)
             h["part"], h["met"] = part, met
+            h["sibling"] = mine and not whose and fits < 1  # "/s3/pricing" when Lambda is asked about
         elif role and p and not search_url and (h.get("own") or maker(h["url"], query)):
             # The maker's standing page on what the role needs ("/lambda/pricing/") serves better than its posts and announcements.
             path = re.sub(r"(?:/index)?\.\w{2,4}$", "", urlsplit(h["url"]).path)
