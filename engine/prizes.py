@@ -55,16 +55,24 @@ def pick(rows, query, most=2):
         return []
     start = min(r[1] for r in rows)
     earliest = bool(re.search(r"\bfirst (?:ever )?Nobel\b|\b(?:very )?first \w+ (?:Nobel|prize)|\binaugural\b", query, re.I))
-    docs = [[(words(n), 3), (words(w), 2), (words(m), 1.5), (words(s), .4)] for *_, (n, w, m, s) in rows]
+    def short(text):  # "human immunodeficiency virus" is asked for as HIV
+        first = [w[0].lower() for w in re.findall(r"[^\W\d_]+", text)]
+        return [c for c in caps if any(first[i:i + len(c)] == list(c) for i in range(len(first)))]
+    caps = {w for w in q if re.search(rf"\b{re.escape(w.upper())}\b", query) and 3 <= len(w) <= 5}
+    docs = [[(words(n), 3), (words(w), 2), (words(m) + short(m), 1.5), (words(s), .4)] for *_, (n, w, m, s) in rows]
     scored = []
     named = [set(words(m[0])) - general for m in re.finditer(r"[A-Z][\w'’\-]+(?: (?:of |the )*[A-Z][\w'’\-]+)+", re.sub(r"\bNobel(?: \w+)? Prize\b|\bNobel\b", ";", query))]
     for r, fields, sc in zip(rows, docs, bm25(q, docs)):
         have = {w for ws, _ in fields for w in ws}
-        hits = {w for w in q if w in have}
+        hits, unsaid = {w for w in q if w in have}, set()
         for name in named:  # "green" in a citation says nothing about the Green Belt Movement
             if len(name) > 1 and not name <= have and not name & set(fields[0][0]):
                 hits -= name - set(fields[1][0])  # though "Green Belt Movement Kenya" does name her country
+                unsaid |= name
         telling = {w for ws, _ in fields[:3] for w in ws} & hits
+        about = {w for ws, _ in (fields[0], fields[2]) for w in ws}
+        if telling and not telling & about and len(hits) < .6 * len(set(q) - (unsaid - hits)):
+            continue  # born in the right town, but nothing says it was for the work the question describes
         if telling:
             sc *= .3 + len(hits) / len(set(q))
             sc *= 3 if r[1] in years or earliest and r[1] == start else 1

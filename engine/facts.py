@@ -1,7 +1,7 @@
 """Finds the one line of a page that holds the kind of fact a question asks for: a release date, an opening year, a birth, a designer."""
 import re
 
-from .library import NEWEST, as_of, wanted, written
+from .library import BUILT, NEWEST, THINGS, as_of, phrases, wanted, written
 from .page import DATE, parse_date
 
 YEAR = re.compile(r"(?<![\d,.])(?:1[0-9]|20)\d\d(?![\d,]\d|\d)")
@@ -19,7 +19,7 @@ KINDS = [
     ("design", r"\barchitect|\bdesign(?:er|ed|s)?\b", r"architects?|designers?|(?:engineering )?design(?:ed)? by|architect\(s\)|architect or builder|engineers?", r"\bdesign(?:ed)? (?:\w+ ){0,3}by\b|\barchitects?\b|\bdesigner\b"),
     ("dedicate", r"\bdedicat", r"dedicated|dedication", r"\bdedicated (?:on|in|by)\b|\bdedication\b"),
     ("launch", r"\blaunch", r"launch(?:ed)?(?: date)?", r"\blaunch(?:ed)?\b"),
-    ("open", r"\bopen(?:ed|ing|s)?\b|\binaugurat", r"open(?:ed|ing)?(?: date)?|inaugurat\w*|date opened", r"\bopened\b|\binaugurated\b|\bopening\b"),
+    ("open", r"\bopen(?:ed|ing|s)?\b|\binaugurat", r"open(?:ed|ing)?(?: date)?|inaugurat\w*|date opened", r"\bopened\b|\binaugurated\b|\bopening\b|\b(?:was|were) (?:\w+ )?open\b"),
     ("found", r"\bfound(?:ed|ing|ation)\b|\bestablished\b", r"established|founded|formation|foundation|founding date", r"\b(?:was |were )?(?:founded|established|chartered)\b"),
     ("complete", r"\bcomplet(?:ed|ion)\b|\bbuilt\b|\bconstruct", r"completed|built|construction (?:finished|ended)|completion date", r"\bcompleted\b|\bbuilt\b"),
     ("death", r"\bdied\b|\bdeath\b", r"died|date of death", r"\bdied\b"),
@@ -116,10 +116,30 @@ def opening(page):
         if s.kind != "section" or SUFFIX.sub("", s.title) in MINOR:
             continue
         for i, u in [(i, u) for i, u in enumerate(units(s)[1]) if not u.startswith(("|", "- "))][:12]:
-            m = re.search(r"\b(?:is|was|are|were) (?:an?|the|one)\b", u[:400])
+            m = re.search(r"\b(?:is|was|are|were) (?:an?|the|one|[A-Z][\w\-]+['’]s)\b", u[:400])
             if m and len(u) > 50 and about and len(about & set(words(u[:min(m.start(), len(subject(page)) + 40)]))) >= .5 * len(about):
                 return s, i
     return None
+
+
+PROPER = re.compile(r"[A-Z][\w'’\-]+(?: (?:of |the )?[A-Z][\w'’\-]+)+")
+
+
+def telling(names):
+    """The words that set a name apart: "spitzer" in "Spitzer Space Telescope"."""
+    from .rank import words
+    all_of_it = set(words(names))
+    return all_of_it - set(words(BUILT.replace("|", " ") + " " + THINGS.replace("|", " "))) or all_of_it
+
+
+def about_another(line, m, own):
+    """True when the words found belong to some other thing named beside them: "after the Hubble Space Telescope (launched in 1990)"."""
+    from .rank import words
+    of = re.match(rf"\s*(?:of|for) (?:the )?({PROPER.pattern})", line[m.end():])
+    if of and not own & set(words(of[1])):
+        return True  # "in anticipation of the launch of the James Webb Space Telescope"
+    before, after = line[max(0, m.start() - 60):m.start()], line[m.start():m.end() + 60]
+    return bool(re.search(r"[\w)] ?\((?:\w+ )?$", before) or PROPER.search(before)) and not own & set(words(before + " " + after))
 
 
 def fact_line(page, query):
@@ -130,6 +150,9 @@ def fact_line(page, query):
         return None
     about = set(words(subject(page)))
     ours = bool(about) and len(about & set(words(query))) >= .5 * len(about)
+    main = max(phrases(query), key=len, default="")
+    by_name = not ours and " " in main and bool(about & set(words(query))) and page.text[:60_000].lower().count(main.lower()) >= 3  # "Facts & Figures About the Bridge", on the bridge's own site
+    ours = ours or by_name
     someone = kinds[0][0] == "birth" and person(page)
     kinds = [k for k in kinds if k[0] == "birth"] if someone else [k for k in kinds if k[0] != "birth"]
     told = set(words(query)) - set(words("name namesake named origin birth year date born history who"))
@@ -137,7 +160,13 @@ def fact_line(page, query):
         kinds = [k for k in kinds if k[0] == "name" and len(told & set(words(page.title + " " + page.text[:20_000]))) >= .6 * len(told)]
     if not kinds:
         return None
-    best, seen = None, 0
+    best, seen, own = None, 0, telling(subject(page))
+    named = telling(re.sub(r"\b[A-Z]{3,}\b", "", main)) if ours and not someone and not described(query) else set()
+    if by_name:
+        named = named | set(words(main.split()[-1]))
+    elsewhere = named and (by_name or not named & set(words(page.title)))  # "Missions" is not a page about Spitzer, so the line itself has to name it
+    lead = opening(page)
+    kin = own | set(words(query)) | (set(words(units(lead[0])[1][lead[1]][:300])) if lead else set(words(page.text[:600])))
     for s in page.slices:
         if SUFFIX.sub("", s.title) in MINOR or re.search(r"\b(?:references|see also|external links|bibliography|further reading|notes)\b", s.title, re.I):
             continue
@@ -145,7 +174,7 @@ def fact_line(page, query):
             seen += 1
             for rank, (kind, _, label, said) in enumerate(kinds):
                 dated = kind in ("name", "design") or bool(YEAR.search(u))
-                if not dated or len(u) > 900:
+                if not dated or len(u) > 900 or elsewhere and not named & set(words(u)):
                     continue
                 value = 0
                 if s.kind == "table":
@@ -155,6 +184,10 @@ def fact_line(page, query):
                 elif (m := said.search(u)):
                     near = kind in ("name", "design") or bool(YEAR.search(u[max(0, m.start() - 90):m.end() + 90]))
                     value = 2 * near + (len(about & set(words(u))) >= .5 * len(about)) + bool(kind == "name" and re.search(r"(?:after|for|of) (?:the |its )?(?:[\w\-]+ ){0,5}[A-Z]", u[m.start():]))
+                    if not someone and about_another(u, m, own | named):
+                        value -= 1.5
+                    if kind == "name" and (other := re.match(r"The ([a-z]+) (?:is|was) ", u)) and not set(words(other[1])) & kin:
+                        value -= 2.5  # "The constellation is named after ..." in a booklet on a telescope
                 value -= rank * .5 + min(1, seen / 400)
                 if value >= 1 and (best is None or value > best[0]):
                     best = (value, s, i)
@@ -196,10 +229,46 @@ def key_lines(page, query, dates=()):
 # ---------- "the architect who designed X": the person is on X's page, the birth year on the person's own ----------
 PERSON = r"((?:[A-Z][\w'’\-]*\.?|[A-Z]\.(?: ?[A-Z]\.)*)(?: (?:(?:de|van|von|da|di|del|la|le|der|den|bin|ibn) ){0,2}(?:[A-Z][\w'’\-]+|[A-Z]\.)){1,3})"
 WHO = {
-    "name": [rf"\b(?:named|name) (?:\w+ )?(?:after|for|in hono[u]?r of|from|comes from)\b[^.;\n]{{0,90}}?\b{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:\w+ )?gave (?:the \w+ |it )?(?:his|her|its) name"],
+    "name": [rf"\b(?:(?:re)?named|name) (?:\w+ )?(?:after|for|in hono[u]?r of|from|comes from)\b[^.;\n]{{0,90}}?\b{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:\w+ )?gave (?:the \w+ |it )?(?:his|her|its) name"],
     "make": [rf"\b(?:invented|created|founded|established|built|composed|written|painted|discovered) (?:\w+ ){{0,3}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Inventors?|Creators?|Founders?|Founded by|Discovered by|Composers?|Artists?) \| {PERSON}", rf"\b(?:inventor|creator|founder|composer|discoverer) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:inventor|creator|founder)|(?:invented|founded|discovered) (?:the|it))"],
-    "design": [rf"\b(?:designed|design) (?:\w+ ){{0,2}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Architects?|Architect\(s\)|Designers?|Designed by) \| {PERSON}", rf"\b(?:architect|designer) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:architect|designer)|designed (?:the|it))"],
+    "design": [rf"\b(?:designed|design) (?:\w+ ){{0,2}}by\b[^.;\n]{{0,60}}?\b{PERSON}", rf"^\| (?:Architects?|Architect\(s\)|Designers?|Designed by) \| {PERSON}", rf"\b(?:architect|designer|sculptor) (?:was )?{PERSON}", rf"{PERSON}(?:,[^.,]{{0,60}},)? (?:was (?:the|its) (?:original )?(?:architect|designer)|designed (?:the|it))"],
 }
+
+
+# "the longest river in Iceland": a thing described and not named, which the pages found do name
+MOST = r"(?:(?:second|third)[- ])?(?:longest|largest|biggest|highest|tallest|deepest|oldest|smallest|widest|busiest|heaviest|brightest|(?:north|south|east|west)ernmost)"
+DESCRIBED = re.compile(rf"\b((?i:{MOST})) ((?:[a-z][\w\-]* ){{1,5}}?)(?:in|within|of|on|inside) (?:the )?([A-Z][\w'’\-]*(?: [A-Z][\w'’\-]*)*|world\b)")
+TITLE = r"((?:[A-Z][\w'’\-]+)(?: (?:(?:of|the|de|la|du) ){0,2}[A-Z][\w'’\-]+){0,3})"
+
+
+def described(query):
+    """(superlative, what sort of thing, where) when a question describes a thing by being the most in its place, or None."""
+    m = DESCRIBED.search(query)
+    sort = m and next((w for w in reversed(m[2].split()) if w not in ("located", "lying", "situated", "lies", "that", "entirely", "wholly", "completely")), None)
+    return (m[1].lower(), sort, m[3]) if sort else None
+
+
+def which_thing(texts, query):
+    """The name that most texts give to the thing a question describes."""
+    asked = described(query)
+    if not asked:
+        return None
+    most, sort, place = asked
+    claim = rf"(?:the |{re.escape(place)}['’]s )(?:[\w\-]+ and )?{most}\b(?: and [\w\-]+)?(?: [\w\-]+){{0,2}}? {re.escape(sort)}\b"
+    forms = [re.compile(rf"\b(?:The )?{TITLE}(?:,[^,.\n]{{0,60}},| \([^()\n]{{0,80}}\))? (?:is|was|remains) (?:[a-z][\w\-]* ){{0,3}}(?i:{claim})"),
+             re.compile(rf"(?i:{claim})[^.,;\n]{{0,60}}?(?: is| was|,|:) (?:the )?{TITLE}")]
+    votes = {}
+    for t in texts:
+        got = set()
+        for form in forms:
+            for m in form.finditer(t):
+                around = t[max(0, m.start() - 60):m.end() + 100]  # said about this place, not about another one
+                name = re.sub(r"^(?:The|At|In|But|And|With) ", "", m[1])
+                if (place == "world" or place.lower() in around.lower()) and name.lower() not in (place.lower(), sort.lower()):
+                    got.add(name)
+        for name in got:
+            votes[name] = votes.get(name, 0) + 1 + .5 * (sort.lower() in name.lower())
+    return max(votes, key=votes.get) if votes else None
 
 
 # "Dr. Parker" and "Scotsman Alexander Mackenzie": what stands before the name is not part of it
@@ -214,22 +283,30 @@ def asks_about_someone(query):
     return next((k[0] for k in KINDS if k[0] in WHO and k[1].search(query)), "make" if made else None)
 
 
-def someone(pages, query, kind):
-    """The person most pages name in that role."""
+NOT_PEOPLE = re.compile(r"\b(?:The|New|World|North|South|East|West|Old|Great|Lake|Sea|Ocean|Island|Islands|Mountain|Mountains|Fort|City|County|Company|Bridge|Tower|Museum|University|Street|River|Park|House|Center|Centre|National|United|American|British|French|Secretary|Minister|Governor)\b")
+
+
+def someone(pages, query, kind, thing=""):
+    """The person most pages name in that role. `thing` is the name of what the question only describes."""
     from .rank import words
     votes, asked = {}, set(words(query))
+    known = asked | set(words(thing))
+    roles = set(re.findall(r"\b(?:sculptor|architect|engineer|designer|explorer|inventor|founder|surveyor|astronomer|physicist|chemist|composer|painter|king|queen)\b", query.lower()))  # "the sculptor Ada Quill" fits the question better than some other name
     for p in pages:
         about = set(words(subject(p)))
-        ours = 1 + 2 * bool(about and about <= asked)
+        ours = 1 + 2 * bool(about and about <= known)
         text = "\n".join(s.content for s in p.slices[:60])[:60_000]
         got = {}
         for n, pattern in enumerate(WHO[kind]):
             for m in re.finditer(pattern, text, re.M):
-                who = TITLED.sub("", re.sub(r"['’]s$", "", m[1]).strip())
-                if " " not in who or set(words(who)) <= asked or re.search(r"\b(?:The|New|World|North|South|East|West|Old|Great|Lake|Sea|Ocean|Island|Islands|Mountain|Mountains|Fort|City|County|Company|Bridge|Tower|Museum|University|Street|River|Park|House|Center|Centre|National|United|American|British|French)\b", who):
+                # "in honour of the British Secretary of State, Sir George Murray": the first name there may be a post
+                rest = [m[1]] + [x[1] for x in re.finditer(PERSON, re.split(r"[.;\n](?:\s|$)", text[m.end(1):m.end(1) + 120])[0])] if n == 0 and NOT_PEOPLE.search(m[1]) else [m[1]]
+                who = next((w for x in rest if " " in (w := TITLED.sub("", re.sub(r"['’]s$", "", x).strip())) and not set(words(w)) <= asked and not NOT_PEOPLE.search(w)), None)
+                if not who:
                     continue
-                around = len(asked & set(words(text[max(0, m.start() - 120):m.end() + 60])))
-                got[who] = max(got.get(who, 0), 1 + .1 * around ** 2)
+                around = len(known & set(words(text[max(0, m.start() - 120):m.end() + 60])))
+                called = any(w in roles for w in re.findall(r"[a-z]+", text[max(0, m.start(1) - 25):m.start(1)].lower())) or m[0].startswith("| ")
+                got[who] = max(got.get(who, 0), (1 + .1 * around ** 2) * (1 + called))
         for who, v in got.items():
             votes[who] = votes.get(who, 0) + ours * v
     return max(votes, key=votes.get) if votes else None

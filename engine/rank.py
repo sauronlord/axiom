@@ -6,7 +6,7 @@ from functools import lru_cache
 from collections import Counter
 from urllib.parse import urlsplit
 
-from .facts import asked_kinds, key_lines, opening
+from .facts import asked_kinds, key_lines, opening, subject
 from .page import CAPTION, DATE, YEAR, Slice, parse_date, sentences, squash, tokens
 
 STOP = set("a an the of to in on for and or is are was were be been do does did how what which who when where why can could should "
@@ -748,7 +748,9 @@ def introduced(page, query, s, row, p):
     if not lead:
         return p
     of, n = lead
-    more = cut(of, n, n + 1) if n + 1 < len(units(of)[1]) else cut(of, n, n)
+    body, told = units(of)[1], set(words(p.content))
+    adds = n + 1 < len(body) and set(words(query)) & set(words(body[n + 1])) - set(words(body[n])) - told  # the next sentence, when it says more of what was asked: "He designed Orr Bridge"
+    more = cut(of, n, n + 1) if adds else cut(of, n, n)
     out, name = join([p, more if more.tokens <= 130 else cut(of, n, n)]), squash(row.strip("| ").replace(" | ", ", "))
     out.title = f"Exact match: {name if len(name) <= 110 else name[:107] + '...'} [{short_name(s.title, 40)}]"
     return out
@@ -796,6 +798,10 @@ def passages(page, query, scored, direct=False, most=2):
         else:
             lead = subjects(s)[i]
             a, b = lead if 0 < i - lead < 4 else max(0, i - 1), min(len(body) - 1, i + 1)
+            if direct and not out and len(body[i]) > 40:  # the line that states the fact, and the one before it when only that one says of whom
+                about = set(words(subject(page)))
+                tells = lambda n: len(about & set(words(body[n]))) >= .5 * len(about)
+                a, b = i if tells(i) or i == a or not tells(a) else a, i
             p, name = cut(s, a, b), body[i] if lead == i else body[lead][:80] + (" " if len(body[lead]) <= 80 else "... ") + body[i]
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
         if s.kind == "table" and not out and not direct and not ASKS_TABLE.search(query) and not asks_column(query) and p.tokens < STRETCH:
@@ -849,6 +855,12 @@ def outline(page, query, most, dates=()):
         order = [join([t, *notes[:3]]) if notes and sum(s.tokens for s in notes) <= 250 else t] + [s for s in order[1:] if s is not t]
         if order[0] is not t:
             order[0].title = name
+    # A laureate's page is short, and which of several winners did what is only in its part "Work".
+    if order and re.search(r"nobelprize\.org/prizes/[^?#]+/facts/?$", page.url) and order[0].kind == "section" and (did := next((s for s in page.slices if re.fullmatch(r"(?:.* > )?Work", SUFFIX.sub("", s.title))), None)):
+        first = order[0]
+        if did.slice_id not in re.split(r"[~+]", first.slice_id) and did.tokens <= 400:
+            order[0] = join([first, did])
+            order[0].title = first.title
     # Menus, footers and lone headings only cost the reader; they are listed when there is nothing else.
     real = [s for s in order if s.kind != "section" or s.tokens >= 5 and SUFFIX.sub("", s.title) not in MINOR]
     return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 70 if "~" not in s.slice_id else 150), "tokens": s.tokens}
