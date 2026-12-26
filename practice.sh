@@ -43,5 +43,6 @@ name=$(sed -n 's/^export const NAME = "\(.*\)";.*/\1/p' "$root/web/dom.js")  # r
 export PORT="${PORT:-8795}" ENGINE_NAME="${ENGINE_NAME:-$name}" MODE=practice
 printf -v ENGINE_CMD '%q server.py --port %q' "$root/.venv/bin/python" "$PORT"
 export ENGINE_CMD
+export ENGINE_CALL_LOG="$root/practice-calls-$(date +%m%d-%H%M).log"  # stays on this computer and is never committed
 cd .practice
 exec bash "$root/run-benchmark.sh"

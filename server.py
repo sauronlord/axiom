@@ -11,12 +11,13 @@ import argparse
 import asyncio
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,7 +28,7 @@ from engine.rank import best_line, get_slice, missing_names, outline as make_out
 from engine.search import find
 
 CONTRACT = "agent-search/1"
-OUTLINE = 40  # the contract allows 200, but a long outline costs the agent more than the answer does
+OUTLINE = 10  # the contract allows 200, but every line costs the agent, and the best parts come first
 STATUS = {"unsupported": 400, "blocked": 403, "not_found": 404, "internal": 502}
 
 
@@ -125,6 +126,27 @@ async def within(seconds, job, large=lambda: False):
 
 def size(x):
     return len(json.dumps(x, ensure_ascii=False).encode())
+
+
+CALLS = os.environ.get("ENGINE_CALL_LOG")  # a file name turns on a private record of practice calls, for finding out what went wrong
+
+
+@app.middleware("http")
+async def record(req: Request, call_next):
+    if not CALLS or req.url.path not in ("/find", "/inspect", "/open"):
+        return await call_next(req)
+    began, body = time.monotonic(), await req.body()
+    reply = await call_next(req)
+    text = b"".join([part async for part in reply.body_iterator])
+    try:
+        asked = json.loads(body)
+        if isinstance(asked, dict) and asked.get("account"):
+            asked["account"] = "given"  # sign-in details are never written down
+        with open(CALLS, "a") as f:
+            f.write(json.dumps({"path": req.url.path, "seconds": round(time.monotonic() - began, 1), "asked": asked, "reply": json.loads(text)}) + "\n")
+    except (ValueError, OSError):
+        pass
+    return Response(text, reply.status_code, dict(reply.headers))
 
 
 @app.post("/find")
