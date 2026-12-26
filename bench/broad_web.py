@@ -94,7 +94,7 @@ WEB = {
         release("TypeScript version", "January 31 2025", "official TypeScript blog", (2024, 11, 22), (2024, 9, 9), ["https://devblogs.microsoft.com/typescript/announcing-typescript-5-7/", "https://devblogs.microsoft.com/typescript/announcing-typescript-5-6/"]),
         release("Debian stable release", "January 31 2025", "official debian.org", (2023, 6, 10), (2021, 8, 14), ["https://www.debian.org/releases/", W + "Debian_version_history"]),
         release("Elixir minor version", "January 31 2025", "official elixir-lang.org blog", (2024, 12, 19), (2024, 6, 12), ["https://elixir-lang.org/blog/2024/12/19/elixir-v1-18-0-released/", "https://elixir-lang.org/blog/2024/06/12/elixir-v1-17-0-released/"]),
-        release("Redis minor version", "October 31 2024", "official release notes", (2024, 7, 29), (2023, 7, 10), ["https://endoflife.date/redis"]),
+        release("Redis minor version", "October 31 2024", "official release notes", (2024, 7, 29), (2023, 8, 15), ["https://github.com/redis/redis/releases/tag/7.2.0", "https://endoflife.date/redis"]),
         release("Alpine Linux stable branch", "January 31 2025", "official alpinelinux.org", (2024, 12, 5), (2024, 5, 22), ["https://alpinelinux.org/releases/"]),
         release("macOS major version", "March 1 2025", "official Apple", (2024, 9, 16), (2023, 9, 26), [W + "MacOS_version_history"]),
         release("Spring Boot minor version", "January 31 2025", "official spring.io blog", (2024, 11, 21), (2024, 5, 23), ["https://endoflife.date/spring-boot"]),
