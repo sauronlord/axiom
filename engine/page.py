@@ -332,7 +332,7 @@ class Builder:
         long = [x for x in lines if 45 <= len(x) <= 80]
         if len(lines) > 5 and len(long) >= .6 * len(lines) and sum(len(re.findall(r"[a-z]{2,}", x)) >= 5 and not re.search(r"[{};=<>|]", x) for x in long) >= .8 * len(long):
             text = "\n".join(unwrap(text))  # old plain-text documents break every line at a fixed width
-        text = re.sub(r"^([A-Z][\w \-]{1,28}:)[ \t]*\n(?=[^\n]{1,120}$)(?![^\n]*:$)", r"\1 ", text, flags=re.M)  # "Status:" and "Final" are one line
+        text = re.sub(r"^([A-Z][\w \-]{1,28}:)[ \t]*\n\s*(?=[^\n]{1,120}$)(?![^\n]*:$)", r"\1 ", text, flags=re.M)  # "Status:" and "Final" are one line
         paras = [q for p in text.split("\n") if (q := re.sub(r"[ \t\r\f\v]+", " ", p).strip())]
         if paras:
             chunks, cur, size = [], [], 0
@@ -513,6 +513,8 @@ def parse_html(html, url):
     if WALL.search(text) and (password or size < 1500) or password and size < 300:
         page.warn("login_required", "Some or all of this page needs a sign-in, so its content may be missing.")
     main = sum(len(x.content) for x in page.slices if x.title not in ("Navigation", "Footer", "Sidebar"))
+    if any(w["code"] == "login_required" for w in page.warnings) and WALL.search(text) and main < 200:
+        page.slices, main = [], 0  # "0 replies shown" on a locked page is not true, so nothing on it is offered as content
     shell = n_scripts > 0 and (main < 60 or needs_js and main < 600)
     if shell:
         page.warn("partial", "This page is built by scripts in a browser, so its content could not be read.")

@@ -15,10 +15,10 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .facts import asked_kinds, asks_about_someone, key_lines, person, release_rows, someone
-from .library import MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, releases, written
+from .library import MONTH_NAMES, as_of, encyclopedia, filings, own_sites, phrases, polite, releases, written
 from .page import parse_date, squash
 from .prizes import laureates
-from .rank import ASKING, RANKED_LIST, best_sentence, bm25, role_topic, role_words, trust, words
+from .rank import ASKING, ASKS_TABLE, RANKED_LIST, best_sentence, bm25, outline, role_topic, role_words, trust, words
 from .safety import scrub
 from .works import referenced, titled
 
@@ -84,9 +84,8 @@ async def signed_in(tvly, query, days, site=None):
 
 
 async def wikipedia(client, query, days):
-    r = await client.get("https://en.wikipedia.org/w/api.php", timeout=6, params={
+    r = await polite(client, "https://en.wikipedia.org/w/api.php", timeout=6, params={
         "action": "query", "list": "search", "srsearch": query[:290], "format": "json", "srlimit": 8})
-    r.raise_for_status()
     return [{"url": "https://en.wikipedia.org/wiki/" + x["title"].replace(" ", "_"), "title": x["title"],
              "snippet": BeautifulSoup(x.get("snippet", ""), "lxml").get_text()} for x in r.json()["query"]["search"]]
 
@@ -463,6 +462,12 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
             score -= .4  # written after the day the question is about
         if p and RANKED_LIST.search(p.title):  # many such lists agree with each other because none of them tried anything
             score -= 0 if p.signals.get("tested") else .7
+        if p and p.signals.get("affiliate") and t < .5:
+            score -= 1  # it earns from what it recommends, so a page without that interest goes first
+        if re.search(r"/(?:msg|thrd?|mail)\d+\.html?$|/pipermail/", urlsplit(h["url"]).path):
+            score -= .4  # one message of a mailing list, not the page it talks about
+        elif re.search(r"\.(?:txt|csv|xml|json)$", h["url"]) and any(k is not h and k.get("page") and re.sub(r"\.\w+$", "", k["url"]) == h["url"].rsplit(".", 1)[0] for k in hits):
+            score -= .3  # the same page exists in its usual form
         why = []
         if not search_url:
             if h.get("release") and p and h["release"] not in told and written(h["release"][1], 1).search(p.text[:200_000]):
@@ -515,6 +520,22 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
     if (at := next((n for n, x in enumerate(out) if x[1].get("own") and x[1].get("page")), 0)) > 1:
         out.insert(1, out.pop(at))
     out = out[:SITE_RESULTS if search_url else RESULTS]
+
+    def certain():
+        """How many results are worth a reader's time: when the first is the very source asked for, the others only cost more to read."""
+        h = out[0][1]
+        p = h.get("page")
+        if search_url or role or newest or not p or left() < 4:
+            return len(out)
+        if "prize" in h:
+            return max(1, sum("prize" in x[1] and x[1].get("page") is not None for x in out[:2]))
+        if (h.get("reference") or h.get("original") and h.get("date")) and ASKS_TABLE.search(query):
+            first = outline(p, query, 1)
+            if first and re.match(r"t\d+[^~+]*~[\d.]+$", first[0]["slice_id"]):
+                return 1
+        return 2 if h.get("original") else len(out)
+    if out:
+        del out[await asyncio.to_thread(certain):]
 
     def reasons():
         for n, (_, h, r) in enumerate(out):

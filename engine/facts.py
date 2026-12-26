@@ -209,7 +209,7 @@ def someone(pages, query, kind):
                 if set(words(who)) <= asked or re.search(r"\b(?:The|New|World|North|South|East|West|Old|Great|Lake|Sea|Ocean|Island|Islands|Mountain|Mountains|Fort|City|County|Company|Bridge|Tower|Museum|University|Street|River|Park|House|Center|Centre|National|United|American|British|French)\b", who):
                     continue
                 around = len(asked & set(words(text[max(0, m.start() - 120):m.end() + 60])))
-                got[who] = max(got.get(who, 0), 1 + .3 * around)
+                got[who] = max(got.get(who, 0), 1 + .1 * around ** 2)
         for who, v in got.items():
             votes[who] = votes.get(who, 0) + ours * v
     return max(votes, key=votes.get) if votes else None

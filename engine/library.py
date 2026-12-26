@@ -6,6 +6,7 @@ Both are free and need no key.
 import asyncio
 import datetime as dt
 import re
+import weakref
 import time
 from urllib.parse import quote, urlsplit
 
@@ -254,6 +255,21 @@ def pick_releases(rows, query, day=None):
 
 SAID_ALONE = {"Nobel": "Nobel Prize"}  # one word that is always short for something, where Wikipedia lists many
 OWN = {}
+QUEUE = weakref.WeakKeyDictionary()  # one short queue for each event loop
+
+
+async def polite(client, url, tries=3, **ask):
+    """Asks a Wikimedia service, two at a time and again after a pause: it refuses a caller who sends many requests at once."""
+    room = QUEUE.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(2))
+    for n in range(tries):
+        async with room:
+            r = await client.get(url, **ask)
+        if r.status_code != 429 or n == tries - 1:
+            break
+        wait = r.headers.get("retry-after", "")
+        await asyncio.sleep(min(3, max(1, int(wait))) if wait.isdigit() else .7 * (n + 1))
+    r.raise_for_status()
+    return r
 
 
 async def own_sites(client, query, most=2):
@@ -273,8 +289,7 @@ async def own_sites(client, query, most=2):
     names = list(dict.fromkeys(names))[:12]
     ask = [n for n in names if n not in OWN]
     if ask:
-        r = await client.get("https://www.wikidata.org/w/api.php", timeout=4, params={"action": "wbgetentities", "sites": "enwiki", "titles": "|".join(ask), "props": "claims|sitelinks", "sitefilter": "enwiki", "format": "json"})
-        r.raise_for_status()
+        r = await polite(client, "https://www.wikidata.org/w/api.php", timeout=4, params={"action": "wbgetentities", "sites": "enwiki", "titles": "|".join(ask), "props": "claims|sitelinks", "sitefilter": "enwiki", "format": "json"})
         known = {e["sitelinks"]["enwiki"]["title"]: e for e in r.json().get("entities", {}).values() if e.get("sitelinks", {}).get("enwiki")}
         if len(OWN) > 2000:
             OWN.clear()

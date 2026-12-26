@@ -442,7 +442,7 @@ def score_units(page, query):
                 sc *= 3  # "Python-Version: 3.9" when the question asks for the Python version
             if version:
                 sc *= 2.2 if re.search(r"\b\d+\.\d+\b", u) else .7
-            if len(ws) > 2 and set(ws) <= called_so:
+            if ws and (len(ws) > 2 or re.search(r"\d", u)) and set(ws) <= called_so:
                 sc *= .2  # the title again
             elif u.startswith("- ") and len(ws) < 9 and tuple(ws) in headings:
                 sc *= .1  # an entry in the page's own table of contents
@@ -525,6 +525,11 @@ def stretches(scored, query):
             value.setdefault(s.slice_id, (s, {}))[1][i] = sc
     for s, of in value.values():
         size = [tokens(u) + 1 for u in units(s)[1]]
+        lines = units(s)[1]
+        if s.tokens > 150 and sum(len(u) < 60 and not re.search(r"[.!?|]$", u) for u in lines) >= .7 * len(lines):
+            best = max(of, key=of.get)  # a list of short lines, such as the header of a document: only the line itself says something
+            out.append((of[best], s, max(0, best - 1), min(len(lines) - 1, best + 1)))
+            continue
         if s.tokens <= SHORT:
             out.append((worth(of.values()), s, 0, len(size) - 1))
             continue
@@ -546,7 +551,12 @@ def stretches(scored, query):
     return sorted(out, key=lambda x: -x[0])
 
 
-def excerpt(scored, query, room=EXCERPT):
+def said(stretch):
+    _, s, a, b = stretch
+    return set(words(SUFFIX.sub("", s.title.split(" > ")[-1]) + " " + " ".join(units(s)[1][a:b + 1])))
+
+
+def excerpt(scored, query, room=EXCERPT, known=()):
     """The best stretches of a page as one part, so that a reader who opens a single part still gets every fact."""
     ranked = stretches(scored, query)
     if not ranked:
@@ -554,11 +564,17 @@ def excerpt(scored, query, room=EXCERPT):
     picked = []
     _, s0, i0 = next(x for x in scored if x[1].kind == "section")
     first = next((x for x in ranked if x[1] is s0 and x[2] <= i0 <= x[3]), ranked[0])  # the best single sentence is always in it
-    order = [first, *(x for x in ranked if x is not first and x[0] >= .3 * ranked[0][0])]
+    rest = [x for x in ranked if x is not first]
+    top = rest[0][0] if rest and cut(*first[1:]).tokens < 40 else ranked[0][0]  # one short line is seldom the whole answer
+    order = [first, *(x for x in rest if x[0] >= .3 * top)]
     if HOLDING.search(query) and (ruling := max(ranked, key=lambda x: x[0] * max(3 if RULES.search(u) else 1 if DECIDES.search(u) else 0 for u in units(x[1])[1][x[2]:x[3] + 1]))):
         room += 90
         order = [order[0], ruling, *order[1:]]  # what the court decided belongs in it, whatever words it uses
-    for x in order:
+    asked, told = set(words(query)) - set(known), set()
+    while order:
+        # After the first, a stretch counts for the words of the question that nothing picked so far has mentioned.
+        x = order.pop(0) if not picked or HOLDING.search(query) else order.pop(max(range(len(order)), key=lambda n: order[n][0] * (.25 + len(asked & said(order[n]) - told) / max(1, len(asked - told)))))
+        told |= asked & said(x)
         _, s, a, b = x
         if len(picked) == 3 or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
             continue
@@ -581,7 +597,7 @@ def join(parts):
 
 def passages(page, query, scored, direct=False, most=2):
     if scored and scored[0][1].kind == "section" and not direct:
-        best = excerpt(scored, query, room_for(page))
+        best = excerpt(scored, query, room_for(page), words(page.title))
         whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= .8 * s.tokens), None)
         if whole:
             return [whole]
@@ -642,6 +658,9 @@ def winner(page, query):
         return p
 
 
+WHOLE_SET = re.compile(r"\b(reviews|comments|replies|answers|ingredients|steps|instructions|requirements)\b", re.I)
+
+
 def outline(page, query, most, dates=()):
     ranked, scored = rank_all(page, query, dates)
     order = [s for _, s in ranked]
@@ -650,6 +669,9 @@ def outline(page, query, most, dates=()):
         order.insert(2 * n, p)  # quote, best section, second quote, next section
     if best := winner(page, query):
         order.insert(0, best)
+    # "Customer reviews of X" asks for all of them, not for the few lines that repeat the question's words.
+    if (m := WHOLE_SET.search(query)) and (s := next((s for s in page.slices if s.kind == "section" and s.tokens <= 1500 and m[1].lower().rstrip("s") in SUFFIX.sub("", s.title.split(" > ")[-1]).lower()), None)):
+        order = [s] + [x for x in order if x is not s]
     # Menus, footers and lone headings only cost the reader; they are listed when there is nothing else.
     real = [s for s in order if s.kind != "section" or s.tokens >= 5 and SUFFIX.sub("", s.title) not in MINOR]
     return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 70 if "~" not in s.slice_id else 150), "tokens": s.tokens}
