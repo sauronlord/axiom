@@ -25,7 +25,7 @@ LARGE_SECONDS = 55  # and 60 for a large source
 LARGE_BYTES = 3_000_000
 FETCH_SECONDS = 12  # for one page to arrive, sign-in and redirects included
 PDF_SECONDS = 90  # half a PDF is no use, so its download goes on and the next call finds it ready
-AGENT = "Mozilla/5.0 (compatible; agent-search/1)"
+AGENT = "Mozilla/5.0 (compatible; AxiomSearch/1.0; search engine for AI agents)"
 
 
 class EngineError(Exception):
@@ -101,6 +101,7 @@ class Fetcher:
     async def receive(self, url, account, method, data, jar):
         """Yields (address, status, type, encoding, announced size) with each piece of the page."""
         home = origin(account["login_url"] or url) if account else None
+        waited = False
         for _ in range(8):
             await check_url(url)
             headers = {}
@@ -121,6 +122,11 @@ class Fetcher:
                         method, data = "GET", None
                     elif data is not None and origin(url) != home:
                         raise EngineError("blocked", "The sign-in form redirected to another site.")
+                    continue
+                if r.status_code == 429 and not waited:  # "too many at once" often passes within a second or two
+                    waited = True
+                    wait = r.headers.get("retry-after", "")
+                    await asyncio.sleep(min(2.5, max(1, int(wait))) if wait.isdigit() else 1.2)
                     continue
                 head = url, r.status_code, r.headers.get("content-type", "").lower(), r.charset_encoding, int(r.headers.get("content-length") or 0)
                 yield head, b""
@@ -172,6 +178,10 @@ class Fetcher:
             job = self.going[key] = asyncio.create_task(self.load(url, account, key))
             job.add_done_callback(lambda t: (self.going.pop(key, None), self.jobs.pop(key, None), t.cancelled() or t.exception()))
         return await asyncio.shield(self.going[key])
+
+    def also(self, page, account=None):
+        """The caller is given the page's final address, so the page is kept under that one too."""
+        self.cache.setdefault(self.key(page.url.split("#")[0], account), (time.monotonic(), page))
 
     def large(self, url, account=None):
         """True while a large PDF is on its way, which the contract gives more time."""

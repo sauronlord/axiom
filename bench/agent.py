@@ -1,4 +1,4 @@
-"""Plays the engine as a plain agent does: python bench/agent.py [version|two|table|filing|claim] [held-out] [-v]
+"""Plays the engine as a plain agent does: python bench/agent.py [version|two|table|filing|claim] [held-out|fresh] [-v]
 
 For each question the agent makes one or more short keyword searches. For each it inspects the first three results with the same
 words and opens only the first part of each. A question is solved when every fact stands in what was opened. The questions are our
@@ -7,17 +7,16 @@ own and none is one of the hackathon's practice tasks. Search replies are kept, 
 import asyncio, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import engine.search as search
-from bench.sources import remember
-from engine.fetch import Fetcher
+from bench.sources import keeping, remember
 from engine.library import release_dates
 from engine.page import tokens
 from engine.rank import get_slice, outline
-from server import OUTLINE
+from server import OUTLINE, listing
 
 
 def day(y, m, d):
     n = "January February March April May June July August September October November December".split()[m - 1]
-    return rf"{y}-{m:02d}-{d:02d}|{n[:3]}\w*\.? 0?{d},? {y}|\b0?{d} {n[:3]}\w*,? {y}"
+    return rf"{y}-{m:02d}-{d:02d}|{n[:3]}\w*\.? 0?{d}(?:st|nd|rd|th)?,? {y}|\b0?{d} {n[:3]}\w*,? {y}"
 
 
 def newest(name, when, site):
@@ -106,10 +105,45 @@ HELD_OUT = {
 }
 
 
+# Written on December 26, 2026, before the engine offered several stretches of a page as one part; not used to change it.
+FRESH = {
+    "version": [
+        (newest("Angular major version", "January 31 2025", "official Angular blog"), [day(2024, 11, 19), day(2024, 5, 22)]),
+        (newest("Laravel major version", "January 31 2025", "official Laravel release notes"), [day(2024, 3, 12), day(2023, 2, 14)]),
+        (newest("Fedora Linux release", "January 31 2025", "official Fedora Magazine"), [day(2024, 10, 29), day(2024, 4, 23)]),
+    ],
+    "two": [
+        (["Space Needle opening year Seattle", "Chandra X-ray Observatory NASA namesake origin of name", "birth year of the astrophysicist the Chandra X-ray Observatory is named for"], ["1962", "Subrahmanyan", "1910"]),
+        (["Nobel Prize laureate born in Alliston Ontario discovery of insulin", "Yellowstone National Park established year National Park Service"], ["Banting", "1923", "1872"]),
+        (["Nobel Peace Prize laureate born in Atlanta civil rights 1964", "Princeton University year founded history"], ["Luther King", "1746"]),
+        (["Rijksmuseum architect current building Amsterdam", "biography birth year of the architect who designed the Rijksmuseum", "Cassini spacecraft NASA launch year mission history"], ["Cuypers", "1827", "1997"]),
+    ],
+    "table": [
+        (["1996 Atlanta Summer Olympics overall medal table Italy gold silver bronze country row"], [r"Italy[^\n]*\| 13 \| 10 \| 12"]),
+        (["2010 FIFA World Cup final standings all rounds Germany GF goals for"], [r"Germany[^\n]*\| 16 \| 5"]),
+        (["2000 United States census population by state Ohio population 2000"], [r"Ohio[^\n]*11,353,140"]),
+        (["2011 Canadian census population by province and territory Alberta population 2011"], [r"Alberta[^\n]*3,645,257"]),
+    ],
+    "filing": [
+        (["Netflix FY2020 Form 10-K Consolidated Balance Sheets total assets December 31 2020"], ["39,280"]),
+        (["Nike fiscal 2021 annual report Consolidated Balance Sheets inventories May 31 2021"], ["6,854"]),
+        (["Pfizer 2019 Form 10-K Consolidated Balance Sheets goodwill December 31 2019"], ["48,202|58,653"]),
+    ],
+    "claim": [
+        (["Miranda v. Arizona 384 U.S. 436 (1966) majority opinion custodial interrogation procedural safeguards holding"], [r"procedural\s+safeguards\s+effective"]),
+        (["Texas v. Johnson 491 U.S. 397 (1989) majority opinion flag burning government may not prohibit expression offensive"], [r"simply\s+because\s+society\s+finds"]),
+        (["RFC 6749 OAuth 2.0 authorization code maximum lifetime recommended and reuse"], [r"10\s+minutes", r"MUST\s+NOT\s+use"]),
+        (["RFC 7519 JWT exp claim definition processing leeway NumericDate"], [r"on or after", r"leeway"]),
+        (["PEP 634 structural pattern matching Python version status"], [r"3\.10"]),
+        (["RFC 8446 TLS 1.3 session ticket lifetime maximum seconds"], [r"604800"]),
+    ],
+}
+
+
 async def main(kinds, verbose):
     search.PROVIDERS = [remember(p) for p in search.PROVIDERS]
-    tasks = HELD_OUT if "held-out" in sys.argv else TASKS
-    f, room = Fetcher(), asyncio.Semaphore(3)
+    tasks = HELD_OUT if "held-out" in sys.argv else FRESH if "fresh" in sys.argv else TASKS
+    f, room = keeping(), asyncio.Semaphore(3)
 
     async def ask(q, log):
         size, opened, t = 0, [], time.monotonic()
@@ -124,7 +158,7 @@ async def main(kinds, verbose):
         for r in found[:3]:
             try:
                 p = await asyncio.wait_for(f.page(r["url"]), 25)
-                o = await asyncio.to_thread(outline, p, q, OUTLINE, await release_dates(f.client, q))
+                o = listing(await asyncio.to_thread(outline, p, q, OUTLINE, await release_dates(f.client, q)))
                 text = get_slice(p, o[0]["slice_id"]).content
                 size += tokens(json.dumps(o)) + tokens(text)
                 opened.append(text)

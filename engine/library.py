@@ -138,7 +138,7 @@ async def exhibits(client, folder, number):
 
 # ---------- Wikipedia ----------
 SMALL = r"(?:of|the|de|du|la|le|for|and|on|in|at|d['’])"
-PHRASE = re.compile(rf"(?:\b(?:19|20)\d\d )?\b[A-Z][\w'’.\-]*(?:(?: {SMALL}){{0,2}} (?:[A-Z][\w'’.\-]*|(?:19|20)\d\d))*(?: (?:19|20)\d\d)?")
+PHRASE = re.compile(rf"(?:\b(?:19|20)\d\d )?\b[A-Z][\w'’.\-]*(?:(?: {SMALL}){{0,2}} (?:(?:[dl]['’])?[A-Z][\w'’.\-]*|(?:19|20)\d\d))*(?: (?:19|20)\d\d)?")
 KEYS = re.compile(r"\b(?:medal|medals|table|census|population|standings|ranking|rankings|championship|cup|election|list|record|records|centuries|season|qualification|discography|episodes)\b", re.I)
 OPENERS = re.compile(r"^(?:In|Per|From|Using|Use|What|Which|Who|When|Where|How|As|Give|The|On|At|Does|Did|Is|Are|Was|Were|A|An|Label|Answer|Report|Cite|Do|For|Name|Per)\b\s*")
 
@@ -178,6 +178,9 @@ def encyclopedia(query):
                 guesses.append((f"{t} census", 3))
         for g, k in guesses:
             best[g] = max(k, best.get(g, 0))
+    for g in best:  # "the longest river within British Columbia" is not about British Columbia
+        if re.search(rf"\b(?:in|within|near|between|across|inside|outside) (?:the )?{re.escape(g)}\b", query) and not keys:
+            best[g] *= .3
     order = sorted(best.items(), key=lambda x: -x[1])[:5]
     return [{"url": "https://en.wikipedia.org/wiki/" + quote(t.replace(" ", "_"), safe="()_,'"), "title": t, "snippet": "", "reference": k} for t, k in order]
 
@@ -199,8 +202,11 @@ def as_of(query):
     return f"{year}-{MONTH_NAMES.index(month.title()) + 1:02d}-{int(day):02d}" if month.title() in MONTH_NAMES else None
 
 
-def written(day):
-    """The usual ways to write a date, to look for it in a page."""
+def written(day, around=0):
+    """The usual ways to write a date, to look for it in a page. `around` also accepts the days next to it, since time zones make two sources differ."""
+    if around:
+        first = dt.date.fromisoformat(day)
+        return re.compile("|".join(written((first + dt.timedelta(days=n)).isoformat()).pattern for n in range(-around, around + 1)), re.I)
     y, m, d = day.split("-")
     name = MONTH_NAMES[int(m) - 1]
     return re.compile(rf"{day}|\b(?:{name}|{name[:3]}\.?) 0?{int(d)}(?:st|nd|rd|th)?,? {y}|\b0?{int(d)}(?:st|nd|rd|th)?[ -](?:{name}|{name[:3]})\.?,?[ -]{y}|{y}/{m}/{d}", re.I)
@@ -244,6 +250,38 @@ def pick_releases(rows, query, day=None):
     if m := re.search(r"\b(\d+)\.x\b", query):  # a calendar that only lists "3" cannot tell 3.1 from 3.2
         out = [r for r in out if r[0].startswith(m[1] + ".")]
     return sorted(out, key=lambda r: r[1], reverse=True)[wanted(query)]
+
+
+SAID_ALONE = {"Nobel": "Nobel Prize"}  # one word that is always short for something, where Wikipedia lists many
+OWN = {}
+
+
+async def own_sites(client, query, most=2):
+    """The websites of the organisations and places a question names, as Wikidata records them: [host]
+
+    "Statue of Liberty National Park Service" leads to nps.gov. No list of sites is kept here."""
+    names = []
+    for n in phrases(query):
+        n = SAID_ALONE.get(n.split()[0], n) if n.split()[0] in SAID_ALONE else n
+        short = re.findall(r"\b[A-Z]{3,}\b", n)  # "Spitzer Space Telescope NASA" names two things
+        rest = re.sub(r"(?: [A-Z]{3,})+$", "", n)
+        built = re.sub(rf"^(.*\b(?:{BUILT}))(?: [A-Z][\w.]*)+$", r"\1", rest)
+        inside = re.findall(rf"[A-Z][\w'’]*(?: (?:of|the|for|[A-Z][\w'’]*))* (?:Service|Agency|Institute|Foundation|Commission|Administration|Department|Museum|University|Society|Committee|Organi[sz]ation|Association|Authority|Bureau|Council|Center|Centre)\b", rest)
+        names += [x for x in (*short, *inside, built, rest) if len(x) > 2]
+    names = list(dict.fromkeys(names))[:12]
+    ask = [n for n in names if n not in OWN]
+    if ask:
+        r = await client.get("https://www.wikidata.org/w/api.php", timeout=4, params={"action": "wbgetentities", "sites": "enwiki", "titles": "|".join(ask), "props": "claims|sitelinks", "sitefilter": "enwiki", "format": "json"})
+        r.raise_for_status()
+        known = {e["sitelinks"]["enwiki"]["title"]: e for e in r.json().get("entities", {}).values() if e.get("sitelinks", {}).get("enwiki")}
+        if len(OWN) > 2000:
+            OWN.clear()
+        for n in ask:
+            claims = known.get(n, {}).get("claims", {}).get("P856", [])
+            claims = sorted((c for c in claims if c["rank"] != "deprecated"), key=lambda c: c["rank"] != "preferred")
+            url = next((v for c in claims if (v := c["mainsnak"].get("datavalue", {}).get("value"))), "")
+            OWN[n] = (urlsplit(url).hostname or "").removeprefix("www.")
+    return list(dict.fromkeys(OWN[n] for n in names if OWN.get(n)))[:most]
 
 
 def makers_site(product):

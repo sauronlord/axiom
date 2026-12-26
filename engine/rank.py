@@ -6,7 +6,7 @@ from collections import Counter
 from urllib.parse import urlsplit
 
 from .facts import key_lines
-from .page import CAPTION, DATE, YEAR, Slice, parse_date, sentences, squash
+from .page import CAPTION, DATE, YEAR, Slice, parse_date, sentences, squash, tokens
 
 STOP = set("a an the of to in on for and or is are was were be been do does did how what which who when where why can could should "
            "would will i we you my our your it its this that these those with from by at as if there here has have had about into than then s t".split())
@@ -100,7 +100,7 @@ def asked_rows(s, query):
     spans = {}
     for n, u in enumerate(units(s)[1]):
         for c in u.strip("| ").split(" | ")[:3]:
-            c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{2,3}\)|\*", "", c)
+            c = re.sub(r"\[\s*\w{1,3}\s*\]|\([A-Z]{1,3}\)|\*", "", c)
             ws = words(c)
             if ws and re.search(r"[^\W\d_]|^\s*\d+\.\d+\s*$", c) and not DATE.search(c) and not PERIOD.fullmatch(c.strip()) and ws[-1] not in ("sheet", "statement", "table", "million") and set(name(c)) <= asked:
                 spans.setdefault(n, set()).update((i, i + len(ws)) for i in at.get(ws[0], []) if q[i:i + len(ws)] == ws)
@@ -314,7 +314,7 @@ def missing_names(page, query):
 
 
 def weigh(s):
-    return .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
+    return .5 if re.search(r"\b(?:rejected|alternatives considered|open issues|change ?log)\b", s.title, re.I) else .15 if SUFFIX.sub("", s.title) in MINOR else .35 if SOURCES.search(s.title) else 1
 
 
 EXHIBIT = re.compile(r"\b(?:incorporated (?:herein )?by reference|(?:plan|agreement|indenture|trust|by-?laws|certificate)\b.{0,200}\b(?:10|8)-[KQ]\b)|^\| \d{1,3}\.\d{1,3}\b.{0,8}\| [A-Z].{25,}", re.I)
@@ -362,7 +362,7 @@ def score_units(page, query):
     # Tables the question calls by name: "Final standings", "Consolidated balance sheets"
     own = set(words(re.split(r"\s+[-|–—]\s+", page.title)[0]))  # an info box carries the page's name, which is no table's name
     called = {s.slice_id for s in page.slices if s.kind == "table" and set(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) != own and len(t := words(SUFFIX.sub("", s.title.split(" > ")[-1]))) > 1 and set(zip(t, t[1:])) <= runs}
-    short = {w for w in re.findall(r"\b[A-Z]{2,4}\b", query)}
+    short = {w for w in re.findall(r"\b[A-Z]{2,4}\b", query)} - set(re.findall(r"\b[A-Z]{2,4}\b", page.title))
     heads = {s.slice_id: bool(short & set(re.findall(r"\b[A-Z]{2,4}\b", " ".join(units(s)[0])))) for s in page.slices if s.kind == "table"} if short else {}
     accounts = bool(re.search(r"\b(?:10-?[KQ]|20-?F|annual report|fiscal|balance sheet)\b", query, re.I))
     held = bool(HOLDING.search(query))
@@ -376,6 +376,18 @@ def score_units(page, query):
                 if after:
                     aside.add((s.slice_id, i))
     main = main_statements(page, query) if accounts else ()
+    ours, version = {x for x in given if YEAR.match(x)}, bool(re.search(r"\bversions?\b", query, re.I))
+    other = set()  # tables whose columns are all for other years than the ones asked about
+    if ours:
+        for s in page.slices:
+            if s.kind == "table" and (years := set(re.findall(r"\b(?:19|20)\d\d\b", " ".join(units(s)[0] + units(s)[1][:2])))) and not years & ours:
+                other.add(s.slice_id)
+    asked_words = set(words(query))
+    called_so, judged = set(words(page.title)), bool(re.search(r"\bv\. ", query))
+    headings = {tuple(words(SUFFIX.sub("", s.title.split(" > ")[-1]))) for s in page.slices}
+    # "status code 1009": the very thing asked about, unlike the number in a name ("Nova 500") or in the page's own title
+    codes = {x for x in re.findall(r"\b[a-z]{3,} (\d{3,})\b", query) if not YEAR.match(x) and x not in page.title}
+    whole = bool(re.search(r"\b(?:all rounds|full tournament|overall|final standings)\b", query, re.I))
     tabular, asked = bool(ASKS_TABLE.search(query)), {s.slice_id: asked_rows(s, query) for s in page.slices if s.kind == "table"}
     for (s, i, u, ws, title), sc in zip(rows, bm25(q, docs)):
         cover = (len(qs & set(ws)) + .8 * len(qs & set(title) - set(ws))) / len(qs)
@@ -411,6 +423,23 @@ def score_units(page, query):
                 sc *= 2  # a line item is asked for as the main statement shows it, not as a note breaks it down
         if any(heads.values()):  # "GF" names a column, so only a table with that column can answer
             sc *= 1.6 if heads.get(s.slice_id) else .3
+        if s.slice_id in other:
+            sc *= .4
+        if judged and re.match(r"(?:see|cf\.|accord|but see)\b", u, re.I):
+            sc *= .5  # points to another decision
+        if codes and codes & {x.strip(".,") for x in NUM.findall(u)}:
+            sc *= 2.5
+        if whole and s.kind == "table" and re.search(r"\bGroup (?:[A-Z]|\d|stage)\b", s.title):
+            sc *= .4
+        if s.kind != "table":
+            if (label := re.match(r"([A-Z][\w -]{3,28}): \S", u)) and len(lw := set(words(label[1].replace("-", " ")))) > 1 and lw <= asked_words:
+                sc *= 3  # "Python-Version: 3.9" when the question asks for the Python version
+            if version:
+                sc *= 2.2 if re.search(r"\b\d+\.\d+\b", u) else .7
+            if len(ws) > 2 and set(ws) <= called_so:
+                sc *= .2  # the title again
+            elif u.startswith("- ") and len(ws) < 9 and tuple(ws) in headings:
+                sc *= .1  # an entry in the page's own table of contents
         if len(ws) < 3 and s.kind != "table" or u.startswith("- ↑"):
             sc *= .4
         out.append((sc, s, i))
@@ -419,6 +448,7 @@ def score_units(page, query):
 
 HOLDING = re.compile(r"\b(?:holdings?|held|majority opinion|court.s opinion|opinion|ruling|ruled)\b|\bv\. ", re.I)
 DECIDES = re.compile(r"\b(?:we (?:hold|conclude|therefore|think|find|reverse|affirm|cannot|reject|are (?:of (?:the )?opinion|persuaded|convinced))|is hereby|it is (?:emphatically|clear|settled)|can(?:not| hardly) be|must be|(?:the|our) constitution(?:al)? (?:requires?|forbids?|prohibits?|protects?|guarantees?)|amendment (?:requires?|forbids?|prohibits?|protects?|guarantees?))\b", re.I)
+RULES = re.compile(r"\b(?:we (?:therefore )?(?:hold|conclude)|our holding|requires? us to (?:recognize|conclude|hold)|we are (?:of the opinion|convinced)|we think it (?:clear|plain))\b", re.I)
 SEPARATE = re.compile(r"\bjustice\b[^\n]{0,120}?\b(delivered|dissenting|concurring)\b", re.I)
 
 
@@ -470,7 +500,91 @@ def short_name(title, most=60):
 SHORT = 250  # tokens: a stretch of prose this short is offered whole, since a quote from it would save little and could miss the point
 
 
-def passages(page, query, scored, most=2):
+STRETCH, EXCERPT = 170, 330  # tokens: one stretch of prose, and all stretches offered together
+
+
+def room_for(page):
+    """A short page is cheap to read anyway, so what is quoted from it must be shorter still."""
+    return max(260, min(EXCERPT, sum(s.tokens for s in page.slices) // 20))
+
+
+def stretches(scored, query):
+    """The runs of neighbouring sentences that say most about the question: [(value, slice, first, last)], best first"""
+    value, out = {}, []
+
+    def worth(of):  # each further sentence adds less, so a long run of faint matches does not beat one that answers
+        return sum(v * .4 ** n for n, v in enumerate(sorted(of, reverse=True)[:5]))
+    for sc, s, i in scored:
+        if s.kind == "section":
+            value.setdefault(s.slice_id, (s, {}))[1][i] = sc
+    for s, of in value.values():
+        size = [tokens(u) + 1 for u in units(s)[1]]
+        if s.tokens <= SHORT:
+            out.append((worth(of.values()), s, 0, len(size) - 1))
+            continue
+        runs, a, room = [], 0, 0
+        for b, n in enumerate(size):
+            room += n
+            while a < b and (room > STRETCH or a not in of):
+                room, a = room - size[a], a + 1
+            if b in of:
+                runs.append((worth(of[i] for i in range(a, b + 1) if i in of), a, b))
+        lead = subjects(s)
+        for total, a, b in sorted(runs, key=lambda x: -x[0]):
+            if all(b < y[2] or a > y[3] for y in out if y[1] is s):
+                taken = {n for y in out if y[1] is s for n in range(y[2], y[3] + 1)}
+                if a == b or sum(size[a:b + 1]) < STRETCH / 2:  # room for what surrounds a lone sentence
+                    a, b = a - (a > 0 and a - 1 not in taken), b + (b + 1 < len(size) and b + 1 not in taken)
+                first = lead[a] if 0 < a - lead[a] < 4 and not taken & set(range(lead[a], a)) else a
+                out.append((total, s, first, b))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def excerpt(scored, query, room=EXCERPT):
+    """The best stretches of a page as one part, so that a reader who opens a single part still gets every fact."""
+    ranked = stretches(scored, query)
+    if not ranked:
+        return None
+    picked = []
+    _, s0, i0 = next(x for x in scored if x[1].kind == "section")
+    first = next((x for x in ranked if x[1] is s0 and x[2] <= i0 <= x[3]), ranked[0])  # the best single sentence is always in it
+    order = [first, *(x for x in ranked if x is not first and x[0] >= .3 * ranked[0][0])]
+    if HOLDING.search(query) and (ruling := max(ranked, key=lambda x: x[0] * max(3 if RULES.search(u) else 1 if DECIDES.search(u) else 0 for u in units(x[1])[1][x[2]:x[3] + 1]))):
+        room += 90
+        order = [order[0], ruling, *order[1:]]  # what the court decided belongs in it, whatever words it uses
+    for x in order:
+        _, s, a, b = x
+        if len(picked) == 3 or any(y[1] is s and a <= y[3] and b >= y[2] for y in picked):
+            continue
+        p = cut(s, a, b)
+        if p.tokens <= room or not picked:
+            picked.append(x)
+            room -= p.tokens
+    return join([cut(s, a, b) for _, s, a, b in picked])
+
+
+def join(parts):
+    """Several stretches as one slice, each word for word, under an id that says where they stand."""
+    text, last = "", None
+    for p in parts:
+        name = SUFFIX.sub("", p.title.split(" > ")[-1])
+        text += ("\n[...]\n" if text else "") + (f"[{name}]\n" if last not in (None, name) else "") + p.content
+        last = name
+    return Slice("+".join(p.slice_id for p in parts), parts[0].kind, parts[0].title, text)
+
+
+def passages(page, query, scored, direct=False, most=2):
+    if scored and scored[0][1].kind == "section" and not direct:
+        best = excerpt(scored, query, room_for(page))
+        whole = best and "+" not in best.slice_id and next((s for s in page.slices if s.slice_id == best.slice_id.partition("~")[0] and best.tokens >= .8 * s.tokens), None)
+        if whole:
+            return [whole]
+        if best:
+            _, s, i = scored[0]
+            body, lead = units(s)[1], subjects(s)[i]
+            line = squash(body[i] if lead == i else body[lead][:80] + (" " if len(body[lead]) <= 80 else "... ") + body[i])
+            best.title = f"Exact match: {line if len(line) <= 110 else line[:107] + '...'} [{short_name(best.title, 40)}]"
+            return [best]
     out, used, rows = [], set(), Names(page, query).rows
     top = scored[0][0] if scored else 0
     for sc, s, i in scored:
@@ -496,6 +610,14 @@ def passages(page, query, scored, most=2):
             a, b = lead if 0 < i - lead < 4 else max(0, i - 1), min(len(body) - 1, i + 1)
             p, name = cut(s, a, b), body[i] if lead == i else body[lead][:80] + (" " if len(body[lead]) <= 80 else "... ") + body[i]
             used |= {(s.slice_id, n) for n in range(a, b + 1)}
+        if s.kind == "table" and not out and not direct and not ASKS_TABLE.search(query) and p.tokens < STRETCH:
+            # Not a question about a table, so what the text says about it belongs beside the row.
+            if (more := excerpt(scored, query, room_for(page))) and "~" in more.slice_id:
+                parts = more.slice_id.split("+")[:2]
+                p = join([p, *(get_slice(page, x) for x in parts)])
+                out.append(p)
+                p.title = f"Exact match: {name if len(name) <= 110 else name[:107] + '...'} [{short_name(s.title, 40)}]"
+                return out
         if p.tokens < .8 * s.tokens:
             name = name if len(name) <= 110 else name[:107] + "..."
             p.title = f"Exact match: {name} [{short_name(s.title, 40)}]"
@@ -517,20 +639,24 @@ def winner(page, query):
 def outline(page, query, most, dates=()):
     ranked, scored = rank_all(page, query, dates)
     order = [s for _, s in ranked]
-    for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored)):
+    for n, p in enumerate([] if missing_names(page, query) else passages(page, query, scored, bool(key_lines(page, query, dates)))):
         order = [s for s in order if s is not p]
         order.insert(2 * n, p)  # quote, best section, second quote, next section
     if best := winner(page, query):
         order.insert(0, best)
     # Menus, footers and lone headings only cost the reader; they are listed when there is nothing else.
     real = [s for s in order if s.kind != "section" or s.tokens >= 5 and SUFFIX.sub("", s.title) not in MINOR]
-    return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 100 if "~" not in s.slice_id else 170), "tokens": s.tokens}
+    return [{"slice_id": s.slice_id, "kind": s.kind, "title": short_name(s.title, 70 if "~" not in s.slice_id else 150), "tokens": s.tokens}
             for s in (real or order)[:most]]
 
 
 def get_slice(page, slice_id):
+    if "+" in slice_id:
+        ids = slice_id.split("+")
+        parts = [get_slice(page, x) for x in ids] if len(ids) <= 4 else [None]
+        return join(parts) if all(parts) else None
     base, mark, part = slice_id.partition("~")
-    s = next((s for s in page.slices if s.slice_id == base), None)
+    s = next((s for s in page.slices if s.slice_id == base), None) or next((s for s in page.slices if s.slice_id.startswith(base + "-")), None)
     if not s or not mark:
         return s
     n = len(units(s)[1])
@@ -558,6 +684,9 @@ def best_line(page, query, s):
     return next((u for _, t, i in rank_all(page, query)[1] if t.slice_id == base and (u := units(t)[1][i]) in body), "")
 
 
+RANKED_LIST = re.compile(r"\b(?:top|best) \d+\b|\b\d+ (?:best|top)\b|\bcompared by experts\b", re.I)
+
+
 def trust(page):
     host = urlsplit(page.url).hostname or ""
     s, t = page.signals, .55
@@ -570,7 +699,7 @@ def trust(page):
     if page.date:
         t += .04
     t += min(.16, .1 * s.get("tested", 0))
-    if not s.get("tested") and re.search(r"\b(?:top|best) \d+\b|\b\d+ (?:best|top)\b|\bcompared by experts\b", page.title, re.I):
+    if not s.get("tested") and RANKED_LIST.search(page.title):
         t -= .12  # a ranked list that shows no measurement of its own
     t -= min(.3, .1 * s.get("affiliate", 0))
     t -= min(.15, .05 * s.get("user", 0))

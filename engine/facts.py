@@ -1,5 +1,4 @@
 """Finds the one line of a page that holds the kind of fact a question asks for: a release date, an opening year, a birth, a designer."""
-import datetime as dt
 import re
 
 from .library import NEWEST, as_of, wanted, written
@@ -15,7 +14,7 @@ WHOLE = re.compile(r"(?:[A-Za-z.]+ )?v?\s?(\d{1,3})(?: \(?LTS\)?)?")  # "v 22", 
 
 # What a question calls a fact: (words in the question, the label of an info box row, words in a sentence)
 KINDS = [
-    ("birth", r"\bbirth|\bborn\b", r"born|bapti[sz]ed|date of birth|birth date", r"\bborn\b|\bbapti[sz]ed\b|\((?:[^()]{0,60}\b)?1\d{3}\b[^()]{0,30}[-–][^()]{0,30}\b[12]\d{3}\)"),
+    ("birth", r"\bbirth|\bborn\b", r"born|bapti[sz]ed|date of birth|birth date", r"\bborn\b|\bbapti[sz]ed\b|(?<!Associates )(?<!Partners )(?<!Company )\((?:[^()]{0,60}\b)?1\d{3}\b[^()]{0,30}[-–][^()]{0,30}\b[12]\d{3}\)"),
     ("name", r"\bnamesake|\bnamed (?:for|after)|\bname(?:d)? (?:to|origin)|origin of (?:the |its )?name|\bgave (?:his|her|its|their) name", r"named (?:after|for)|namesake|etymology", r"\b(?:re)?named (?:\w+ )?(?:after|for|in hono)|\bnamesake|\btakes its name|\bgave .{0,30}\bname\b|\bin hono[u]?r of\b"),
     ("design", r"\barchitect|\bdesign(?:er|ed|s)?\b", r"architects?|designers?|designed by|architect\(s\)|design", r"\bdesign(?:ed)? (?:\w+ ){0,3}by\b|\barchitects?\b|\bdesigner\b"),
     ("dedicate", r"\bdedicat", r"dedicated|dedication", r"\bdedicated (?:on|in|by)\b|\bdedication\b"),
@@ -154,8 +153,7 @@ def dated_lines(page, query, dates):
     out = []
     for cycle, day in dates:
         exact, number, best = written(day), re.compile(rf"(?<![\d.]){re.escape(cycle)}(?!\d|\.[1-9])"), None
-        near = [dt.date.fromisoformat(day) + dt.timedelta(days=n) for n in (-1, 0, 1)]  # time zones make two sources differ by a day
-        when = re.compile("|".join(written(d.isoformat()).pattern for d in near), re.I)
+        when = written(day, 1)
         titled = bool(number.search(page.title))
         for s in page.slices:
             if not when.search(s.content):

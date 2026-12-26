@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -26,10 +27,23 @@ from engine.fetch import CALL_SECONDS, LARGE_SECONDS, EngineError, Fetcher
 from engine.page import tokens
 from engine.library import release_dates
 from engine.rank import best_line, get_slice, missing_names, outline as make_outline
+from engine.prizes import load as load_prizes
 from engine.search import find
 
 CONTRACT = "agent-search/1"
-OUTLINE = 6  # the contract allows 200, but every line costs the agent, and the best parts come first
+OUTLINE = 5  # the contract allows 200, but every line costs the agent, and the best parts come first
+SURE = 3  # parts listed when the first one is the exact place
+
+
+def brief(slice_id):
+    """The same id without the words in it: "t19-page-6-table-4~9" is "t19~9". The title already says what the part is."""
+    return "+".join(re.sub(r"^([a-z]\d+)-[^~]*", r"\1", x) for x in slice_id.split("+"))
+
+
+def listing(outline):
+    if outline and "~" in outline[0]["slice_id"]:
+        outline = outline[:SURE]
+    return [s | {"slice_id": brief(s["slice_id"])} for s in outline]
 STATUS = {"unsupported": 400, "blocked": 403, "not_found": 404, "internal": 502}
 
 
@@ -78,6 +92,8 @@ class Open(Call):
 async def life(app):
     app.state.fetcher = Fetcher()
     app.state.fetcher.workers.start()
+    early = asyncio.create_task(load_prizes(app.state.fetcher.client))  # so that the first question about one need not wait
+    early.add_done_callback(lambda t: t.cancelled() or t.exception())
     yield
     await app.state.fetcher.close()
 
@@ -175,14 +191,14 @@ async def do_inspect(r: Inspect, req: Request):
         fetcher = req.app.state.fetcher
         page, dates = await asyncio.gather(fetcher.page(r.url, account), release_dates(fetcher.client, r.query))
         # The exact sentence or row first, then whole sections, best match first.
-        return page, await asyncio.to_thread(make_outline, page, r.query, OUTLINE, dates)
+        return page, listing(await asyncio.to_thread(make_outline, page, r.query, OUTLINE, dates))
     page, outline = await within(CALL_SECONDS, read(), lambda: req.app.state.fetcher.large(r.url, account))
     warnings = page.warnings + not_there(page, r.query)
     while size([outline, warnings]) > 60_000:
         outline.pop()
     shown = sum("~" not in s["slice_id"] for s in outline)
     if shown < len(page.slices):
-        note = {"code": "other", "detail": f"Showing the {shown} best matches of {len(page.slices)} parts. Ask with another query to see others."}
+        note = {"code": "other", "detail": f"Best {len(outline)} of {len(page.slices)} parts. Another query shows others."}
         warnings.append(note)
     return {"outline": outline, "warnings": warnings}
 
@@ -200,7 +216,7 @@ async def do_open(r: Open, req: Request):
         warnings.append({"code": "partial", "detail": "This part is very large, so its end was cut off."})
     while size(content) > 250_000:
         content = content[:len(content) * 9 // 10]
-    return {"slice_id": s.slice_id, "kind": s.kind, "content": content, "date": page.date, "warnings": warnings}
+    return {"slice_id": r.slice_id, "kind": s.kind, "content": content, "date": page.date, "warnings": warnings}
 
 
 class Compare(Strict):

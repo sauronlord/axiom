@@ -4,7 +4,7 @@ Two kinds of question: one product asked about by three roles, and a named work 
 None of these come from the hackathon's practice tasks. Search replies are kept in a temp folder so reruns
 compare ranking, not search luck; delete it for a fresh run.
 """
-import asyncio, hashlib, json, os, re, sys, tempfile
+import asyncio, hashlib, json, os, pickle, re, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import engine.search as search
 from engine.fetch import Fetcher
@@ -37,9 +37,32 @@ def remember(provider):
     return get
 
 
+def keeping():
+    """A fetcher that keeps every public page it reads, so that reruns are quick and do not ask the same sites again and again."""
+    f = Fetcher()
+    plain, lock = f.raw, asyncio.Semaphore(12)
+
+    async def raw(url, account=None, method="GET", data=None, jar=None, until=None, job=None):
+        path = os.path.join(KEEP, "page-" + hashlib.sha256(url.encode()).hexdigest()[:24])
+        if account or method != "GET" or not url.startswith("https://"):
+            return await plain(url, account, method, data, jar, until, job)
+        if not os.path.exists(path):
+            async with lock:
+                got = await plain(url, until=until, job=job)
+            if got[1] >= 400 and got[1] not in (403, 404, 410) or job and job.get("cut"):
+                return got
+            os.makedirs(KEEP, exist_ok=True)
+            with open(path, "wb") as out:
+                pickle.dump(got, out)
+        with open(path, "rb") as kept:
+            return pickle.load(kept)  # written by the lines above
+    f.raw = raw
+    return f
+
+
 async def main(cases, verbose):
     search.PROVIDERS = [remember(p) for p in search.PROVIDERS]
-    f, room = Fetcher(), asyncio.Semaphore(3)
+    f, room = keeping(), asyncio.Semaphore(3)
 
     async def one(q, role, want):
         async with room:

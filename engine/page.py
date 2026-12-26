@@ -6,7 +6,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
@@ -332,6 +332,7 @@ class Builder:
         long = [x for x in lines if 45 <= len(x) <= 80]
         if len(lines) > 5 and len(long) >= .6 * len(lines) and sum(len(re.findall(r"[a-z]{2,}", x)) >= 5 and not re.search(r"[{};=<>|]", x) for x in long) >= .8 * len(long):
             text = "\n".join(unwrap(text))  # old plain-text documents break every line at a fixed width
+        text = re.sub(r"^([A-Z][\w \-]{1,28}:)[ \t]*\n(?=[^\n]{1,120}$)(?![^\n]*:$)", r"\1 ", text, flags=re.M)  # "Status:" and "Final" are one line
         paras = [q for p in text.split("\n") if (q := re.sub(r"[ \t\r\f\v]+", " ", p).strip())]
         if paras:
             chunks, cur, size = [], [], 0
@@ -378,7 +379,7 @@ class Builder:
                         self.newline(); self.walk(d); self.newline()
                 self.flush()
                 self.path = keep
-            elif n == "table" and not ch.find("table") and len(ch.find_all("tr")) > 1 and len(ch.find_all(["td", "th"])) > 2:
+            elif n == "table" and (not ch.find("table") or "infobox" in (ch.get("class") or [])) and len(ch.find_all("tr")) > 1 and len(ch.find_all(["td", "th"])) > 2:
                 md = self.safe(table_md(ch))
                 cap = ch.find("caption")
                 name = squash(cap.get_text(" ")) if cap else self.line_above() if not self.path and self.line_above() else f"{self.title()} (table)"
@@ -462,8 +463,10 @@ WHO = re.compile(r"\b(?:(?:Signed|Logged)[ -]in as:?|Welcome back,?) (?!an? |the
 
 
 def finish(page):
-    """Leaves out the line that names the signed-in account: it is about the reader, not the page."""
+    """Leaves out the line that names the signed-in account, which is about the reader, and the path of links above a title."""
     for s in page.slices:
+        if s.kind == "section" and "»" in s.content:
+            s.content = re.sub(r"^- [^\n»]{1,60}»\s*$\n?", "", s.content, flags=re.M)
         if s.kind == "section" and WHO.search(s.content):
             s.content = "\n".join(y for x in s.content.split("\n") if (y := WHO.sub("", x).strip() if len(x) < 120 else x))
     page.slices = [s for s in page.slices if s.content.strip()]
@@ -490,6 +493,8 @@ def parse_html(html, url):
     text = body.get_text(" ")
     page.date = find_date(soup, squash(text))
     find_replacement(soup, page)
+    if (urlsplit(url).hostname or "").endswith("wikipedia.org") and (own := soup.find("link", rel="canonical", href=True)) and urlsplit(own["href"]).hostname == urlsplit(url).hostname:
+        page.url = own["href"]  # "John_Roebling" shows the article "John_A._Roebling" without saying so in the address
     base = soup.find("base", href=True)
     root = url
     if base:
@@ -518,7 +523,7 @@ def parse_html(html, url):
         "size": main,
         "affiliate": len(re.findall(r"affiliate links?|affiliate disclosure|sponsored (?:post|content|by)|we (?:may )?earn (?:a |an )?(?:small )?(?:affiliate )?commission|promo code|coupon code", low)),
         "tested": len(re.findall(r"\b(?:we|i) (?:measured|tested|benchmarked|ran|timed|compared)\b|\bmethodology\b|\bp9[59]\b|\braw (?:data|results)\b", low)),
-        "user": len(re.findall(r"\b(?:reviewed by|verified purchase|user review|posted by)\b", low)),
+        "user": len(re.findall(r"\b(?:reviewed by|verified purchase|user review|posted by(?! [\w .\-]{2,40} on \d))\b", low)),
         "author": bool(soup.find(attrs={"rel": "author"}) or soup.find("meta", attrs={"name": "author"})),
     }
     return finish(page)
