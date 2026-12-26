@@ -296,3 +296,66 @@ def test_saved_run_matches_the_examples_on_the_page():
     assert all(e["must"] in r["slice"]["line"] and r["slice_tokens"] + r["outline_tokens"] < r["full_tokens"] for e, r in zip(examples, run["results"]))
     assert [s["path"] for s in run["samples"]] == ["/find", "/inspect", "/open"] and len(run["handles"]) == 5
     assert all(0 < a <= b for a, b in run["scores"].values())
+
+
+def web(monkeypatch, site, *paths):
+    """Makes the web search return pages of the test site."""
+    import engine.search as s
+    async def fake(client, query, days):
+        return [{"url": site + p, "title": "", "snippet": ""} for p in paths]
+    monkeypatch.setattr(s, "PROVIDERS", [fake])
+
+
+def asked(query):
+    import json
+    from server import app
+    with TestClient(app) as c:
+        lines = [json.loads(l) for l in c.post("/demo/ask", json={"query": query}).text.splitlines()]
+    return [l["step"] for l in lines[:-1]], lines[-1]["done"]
+
+
+def test_question_without_a_link_is_answered_from_the_best_source(api, site, monkeypatch):
+    web(monkeypatch, site, "/price", "/sec", "/new")
+    steps, d = asked("How much does the Acme plan cost a month?")
+    assert steps[0] == "found" and steps[-1] == "compare" and steps.count("read") == 3
+    best = d["sources"][d["best"]]
+    assert best["url"].endswith("/price") and "$5 a month" in best["line"]
+    assert d["view"]["slice"]["line"] == best["line"] and best["line"] in d["view"]["slice"]["content"]
+    assert 0 < d["answer_tokens"] < d["read_tokens"]
+
+
+def test_question_nobody_answers_gets_no_guess(api, site, monkeypatch):
+    web(monkeypatch, site, "/price", "/sec")
+    assert asked("How many employees does Zorblax Industries have?")[1]["best"] is None
+    d = asked("What did the Acme plan cost when it was sold in 2090?")[1]
+    assert d["best"] is None and d["not_yet"] == "2090" and d["sources"]
+
+
+def test_search_limit_is_reported_and_the_key_is_not(api, site, monkeypatch):
+    import httpx
+    import engine.search as s
+    async def full(client, query, days):
+        r = httpx.Response(432, request=httpx.Request("POST", "https://api.tavily.com/search", headers={"Authorization": "Bearer tvly-secret"}))
+        r.raise_for_status()
+    monkeypatch.setattr(s, "PROVIDERS", [full])
+    d = asked("How tall is Mount Everest?")[1]
+    assert d["refused"] == "limit" and d["best"] is None and "secret" not in str(d)
+
+
+def test_a_picked_source_opens_at_its_own_line(api, site):
+    from server import app
+    with TestClient(app) as c:
+        d = c.post("/demo/compare", json={"url": site + "/long", "query": "background", "slice_id": "nope", "line": "x"}).json()
+        assert d["slice"]["line"]
+        first = c.post("/demo/compare", json={"url": site + "/long", "query": "upload rate limits"}).json()["slice"]
+        again = c.post("/demo/compare", json={"url": site + "/long", "query": "background detail", "slice_id": first["slice_id"], "line": first["line"]}).json()["slice"]
+    assert again["line"] == first["line"]
+
+
+@pytest.mark.parametrize("line,query,out", [
+    ("Unlike Spotify, YouTube Premium costs 149 a month", "Spotify Premium cost", True),
+    ("GitHub's REST API allows 60 an hour", "GitHub API limit", False),
+    ("Everest is 8,849 m tall", "How tall is Mount Everest", False)])
+def test_a_similar_name_is_not_the_one_asked_about(line, query, out):
+    from engine.answer import rival
+    assert rival(line, query) is out

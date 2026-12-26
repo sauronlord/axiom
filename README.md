@@ -35,6 +35,13 @@ Exact answers on hard formats (PDFs, big tables, long specs): `bench/probe.py`, 
 
 Right page first (one product for three roles, and works that others quote): `bench/sources.py`, and `bench/sources.py holdout`.
 
+## Asking the web from the demo page
+
+Open `/demo` and type a question. With no link, `/demo/ask` searches the web, reads about ten pages, compares the best six and shows one quoted line with its source, or says it found no reliable answer. With a link, it searches only that page or PDF. Results can be shared as `/demo?q=...`. This is part of the demo only: the `agent-search/1` contract is unchanged.
+
+- Each web question makes one basic Tavily search. If Tavily refuses, Wikipedia is searched and the page says so. The key stays on the server.
+- `.venv/bin/python bench/ask.py [tune|test|fresh]` checks 49 everyday questions. First run on unseen questions, read by hand: 17 of 25, then 12 of 12 on a new set after fixing the causes. The first 25 now give 23.
+
 ## The saved run on the demo page
 
 `.venv/bin/python bench/showcase.py` re-runs every example in `web/examples.json`, checks each answer against its source and rewrites `web/run.json`.
@@ -48,6 +55,7 @@ Right page first (one product for three roles, and works that others quote): `be
 | File | Job |
 | --- | --- |
 | `server.py` | The three endpoints, limits and errors, and the demo |
+| `engine/answer.py` | Questions with no link: opens the six best sources, scores their lines together, and declines when the evidence is weak |
 | `web/` | The demo page: `app.js` (search and states), `answer.js` (answer), `viewer.js` (document), `saved.js` (sections below), `dom.js` (helpers and the product name, `NAME`), `examples.json`, `run.json`. No build step. Geist font, OFL licence |
 | `engine/fetch.py` | Fetching, sign-in, private-address blocking |
 | `engine/browser.py` | Headless browser for script-built pages |
@@ -59,6 +67,7 @@ Right page first (one product for three roles, and works that others quote): `be
 
 ## Known limits
 
+- Web answers quote one line. Agreement between sites is a hint, not proof, and the best line can be true but not the most useful one.
 - Banners such as "this version is no longer supported" in software docs are not recognised as outdated yet.
 - Originals are looked up only from a formal reference: a US case citation, an RFC number, an arXiv number or a paper's exact title in quotes.
 - Roles are matched to a fixed list of kinds of work. Other roles only add their own words to the search.

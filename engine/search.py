@@ -75,12 +75,19 @@ async def wikipedia(client, query, days):
 PROVIDERS = [tavily, wikipedia]  # tried in order until one answers
 
 
-async def web_search(client, query, days):
+def quiet(*_):
+    """Used when nobody is listening to the progress of a search."""
+
+
+async def web_search(client, query, days, tell=quiet):
     for p in PROVIDERS:
         try:
             if hits := await p(client, query, days):
+                tell("found", len(hits), p.__name__)
                 return hits
         except Exception as e:
+            limit = isinstance(e, httpx.HTTPStatusError) and e.response.status_code in (429, 432, 433)
+            tell("refused", getattr(p, "__name__", "?"), "limit" if limit else "failed")
             log.warning("search provider %s failed: %s", getattr(p, "__name__", "?"), type(e).__name__)
     return []
 
@@ -198,9 +205,10 @@ def family(title):
     return t if len(t) > 8 else None
 
 
-async def read_all(fetcher, hits, account, seconds):
+async def read_all(fetcher, hits, account, seconds, tell=quiet):
     async def one(h):
         h["page"] = await fetcher.page(h["url"], account)
+        tell("read", urlsplit(h["url"]).hostname)
     tasks = {asyncio.create_task(one(h)): h for h in hits}
     if not tasks:
         return
@@ -216,13 +224,13 @@ async def read_all(fetcher, hits, account, seconds):
             tasks[t]["error"] = getattr(e, "code", "internal")
 
 
-async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None):
+async def find(fetcher, query, role=None, max_age_days=None, search_url=None, account=None, seconds=None, tell=quiet):
     if search_url:
         hits = await site_search(fetcher, search_url, query, account)
         if role:
             hits += await site_search(fetcher, search_url, f"{query} {role}", account)
     else:
-        asks = [web_search(fetcher.client, query, max_age_days)]
+        asks = [web_search(fetcher.client, query, max_age_days, tell)]
         if role:
             asks.append(web_search(fetcher.client, f"{query} for {role}", max_age_days))
         if topic := role_topic(role):
@@ -232,7 +240,8 @@ async def find(fetcher, query, role=None, max_age_days=None, search_url=None, ac
         hits = referenced(query) + (paper if isinstance(paper, list) else [])
         hits += [h for group in zip(*[l + [None] * (12 - len(l)) for l in lists]) for h in group if h]
     hits = dedupe(hits)[:CANDIDATES]
-    await read_all(fetcher, hits, account, READ_SECONDS)
+    tell("reading", len(hits))
+    await read_all(fetcher, hits, account, seconds or READ_SECONDS, tell)
 
     # A replaced page points at the current one, which search may have missed.
     known = {canon(h["url"]) for h in hits}

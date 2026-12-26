@@ -24,3 +24,7 @@
 ## Second pass: closer to Linear
 
 The light version is tagged `slice-v2-light`. The page is now dark, with hairline borders, two-tone headings and joined panels. The first screen is a working app window: examples in a sidebar, search along the top, answer and document below. The layout language follows linear.app; its logo, fonts, code, words and images are not used. Everything below the tool is drawn from `web/run.json`, a real saved run.
+
+## Third pass: a search engine first
+
+The Linear-style version is tagged `slice-v3-linear`. The page now opens on one question box with nothing answered. Results appear only after a search, with real progress steps, the quoted line, and every compared source beside it. A question can go to the whole web or to one linked document.

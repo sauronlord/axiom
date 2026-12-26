@@ -54,6 +54,8 @@ function handles(run) {
 function scores(run) {
   const of = ([a, b]) => el("strong", {}, String(a), el("span", {}, ` of ${b}`));
   $("scores").append(
+    // Both counts come from the first run of bench/ask.py on questions the engine had not seen, read line by line.
+    el("article", {}, of([17, 25]), el("p", {}, "Everyday web questions, first try"), el("small", {}, "No link given. After fixing what this showed: 23 of 25, and 12 of 12 on a new set of questions.")),
     // The first try happened once, before the fixes it led to, so it cannot be re-run. See bench/names.py, set "third".
     el("article", {}, of([15, 19]), el("p", {}, "Look-alike names, first try"), el("small", {}, `Rows such as Gasherbrum I and Gasherbrum II, on pages new to the engine. After fixing what this showed: ${run.scores.names[0]} of ${run.scores.names[1]}.`)),
     el("article", {}, of(run.scores.formats), el("p", {}, "Hard formats, answer in the first part"), el("small", {}, "PDFs, long standards, laws and big tables that were never used for tuning.")),

@@ -16,10 +16,11 @@ from typing import Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from engine.answer import ask, not_yet
 from engine.fetch import EngineError, Fetcher
 from engine.page import tokens
 from engine.rank import best_line, get_slice, missing_names, outline as make_outline, score_units
@@ -169,6 +170,12 @@ async def do_open(r: Open, req: Request):
 class Compare(Strict):
     url: str
     query: str
+    slice_id: Optional[str] = None  # a passage already picked by /demo/ask
+    line: Optional[str] = None
+
+
+class Ask(Strict):
+    query: str = Field(min_length=2, max_length=390)
 
 
 @app.get("/demo")
@@ -186,16 +193,64 @@ async def compare(r: Compare, req: Request):
     outline = await asyncio.to_thread(make_outline, page, r.query, OUTLINE)
     if not outline:
         raise EngineError("not_found", "There is nothing readable on that page.")
-    s = get_slice(page, outline[0]["slice_id"])
+    s, title = get_slice(page, r.slice_id) if r.slice_id else None, None
+    line = r.line if s and r.line and r.line in s.content else None
+    if not line:
+        s, title = get_slice(page, outline[0]["slice_id"]), outline[0]["title"]
+    return view(page, r.query, s, title or s.title, line or best_line(page, r.query, s), tokens(json.dumps(outline)))
+
+
+def view(page, query, s, title, line, outline_tokens):
+    """Everything the page needs to draw a document with one passage marked in it."""
     parts, room = [], 400_000  # what the viewer draws; the engine itself always reads everything
     for p in page.slices:
         room -= len(p.content)
         if room < 0 and p.slice_id != s.slice_id.split("~")[0]:
             continue
         parts.append({"id": p.slice_id, "title": p.title, "kind": p.kind, "content": p.content})
-    return {"parts": parts, "cut": len(parts) < len(page.slices), "title": page.title, "url": page.url, "found": bool(score_units(page, r.query)), "date": page.date, "warnings": page.warnings + not_there(page, r.query), "missing": missing_names(page, r.query), "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
-            "slice": {"slice_id": outline[0]["slice_id"], "title": outline[0]["title"], "kind": s.kind, "content": s.content, "line": best_line(page, r.query, s)}, "slice_tokens": s.tokens,
-            "outline_tokens": tokens(json.dumps(outline))}
+    return {"parts": parts, "cut": len(parts) < len(page.slices), "title": page.title, "url": page.url, "found": bool(score_units(page, query)), "date": page.date, "warnings": page.warnings + not_there(page, query), "missing": missing_names(page, query), "full": page.raw[:400_000], "full_tokens": tokens(page.raw),
+            "slice": {"slice_id": s.slice_id, "title": title, "kind": s.kind, "content": s.content, "line": line}, "slice_tokens": s.tokens,
+            "outline_tokens": outline_tokens}
+
+
+@app.post("/demo/ask")
+async def ask_the_web(r: Ask, req: Request):
+    """Answers a question with no link. Sends one JSON line for each step as it happens, then the result."""
+    steps = asyncio.Queue()
+    refused = []
+
+    def tell(step, *what):
+        if step == "refused":
+            refused.append(what)
+        else:
+            steps.put_nowait({"step": step, "what": what})
+
+    async def work():
+        try:
+            best, sources, count = await within(40, ask(req.app.state.fetcher, r.query, tell))
+            out = {"best": sources.index(best) if best else None, "kind": count["kind"], "full_tokens": count["full"], "read_tokens": count["read"], "answer_tokens": sum(s["open"].tokens for s in sources if s["open"]),
+                   "not_yet": not_yet(r.query), "fallback": bool(refused) and bool(sources), "refused": None if sources or not refused else "limit" if any(w == "limit" for _, w in refused) else "failed",
+                   "sources": [{k: s[k] for k in ("url", "host", "title", "date", "line", "verdict")} | {"slice_id": s["open"].slice_id if s["open"] else None, "kind": s["open"].kind if s["open"] else None} for s in sources]}
+            if best:
+                out["view"] = await asyncio.to_thread(view, best["page"], r.query, best["open"], best["open"].title, best["line"], best["outline_tokens"])
+            steps.put_nowait({"done": out})
+        except EngineError as e:
+            steps.put_nowait({"error": {"code": e.code, "message": e.message}})
+        except Exception as e:
+            logging.getLogger("engine").error("unexpected %s", type(e).__name__)
+            steps.put_nowait({"error": {"code": "internal", "message": "The search hit an unexpected problem."}})
+
+    async def lines():
+        job = asyncio.create_task(work())
+        try:
+            while True:
+                step = await steps.get()
+                yield json.dumps(step, ensure_ascii=False) + "\n"
+                if "step" not in step:
+                    return
+        finally:
+            job.cancel()  # the reader has gone or is finished
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 def load_env():

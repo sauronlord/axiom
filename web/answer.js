@@ -37,7 +37,7 @@ function deepLink(d, a) {
   return `${d.url}#:~:text=${encodeURIComponent(words).replaceAll("-", "%2D")}`;
 }
 
-export function showAnswer(card, d, question, a, onShow) {
+export function showAnswer(card, d, question, a, onShow, agreement) {
   const mark = t => el("mark", {}, t), long = (a.value || "").length;
   const main = a.whole
     ? el("div", { class: "found row-answer" }, el("p", { class: "value" }, mark(a.name || "")), facts(a.facts))
@@ -50,21 +50,22 @@ export function showAnswer(card, d, question, a, onShow) {
   card.replaceChildren(
     el("h2", { class: "asked" }, question),
     main,
+    agreement && el("p", { class: "agreement" }, agreement),
     el("div", { class: "source" },
       el("button", { type: "button", class: "cite", title: "Show this passage in the document", onclick: onShow }, icon(d.pdf ? "pdf" : d.slice.kind === "table" ? "table" : "web"),
-        el("span", {}, el("strong", {}, a.place), el("small", {}, new URL(d.url).hostname, date ? `, dated ${date}` : ", no date found")), icon("target"))),
+        el("span", {}, el("strong", {}, agreement === undefined ? a.place : d.title || a.place), el("small", {}, new URL(d.url).hostname, date ? `, dated ${date}` : ", no date found")), icon("target"))),
     el("div", { class: "acts" }, button, el("a", { class: "btn quiet", href: deepLink(d, a), target: "_blank", rel: "noopener noreferrer" }, icon("out"), el("span", {}, "Open source"))));
 }
 
 /** Two bars on one scale: everything on the page, and everything the agent reads instead. */
-export function showSavings(box, d) {
+export function showSavings(box, d, web) {
   const all = d.slice_tokens + d.outline_tokens, less = Math.round(100 * (1 - all / d.full_tokens)), max = Math.max(all, d.full_tokens);
   const bar = (name, total, ...parts) => el("div", { class: "bar-row" }, el("div", {}, el("span", {}, name), el("b", {}, num(total))),
     el("div", { class: "track" }, ...parts.map(([cls, n]) => { const i = el("i", { class: cls }); i.style.setProperty("--w", 100 * n / max + "%"); return i; })));
   box.replaceChildren(
-    el("div", { class: "headline" }, el("strong", {}, less > 0 ? `${less}%` : "0%"), el("p", {}, less > 0 ? "fewer tokens than reading the whole document" : "saved. This document is short enough to read whole.", el("small", {}, "Estimated"))),
-    el("div", { class: "bars" }, bar("Whole document", d.full_tokens, ["whole", d.full_tokens]), bar(`With ${NAME}`, all, ["outline", d.outline_tokens], ["piece", d.slice_tokens])),
-    el("ul", { class: "legend" }, el("li", { class: "outline" }, `Outline ${num(d.outline_tokens)}`), el("li", { class: "piece" }, `Answer ${num(d.slice_tokens)}`)));
+    el("div", { class: "headline" }, el("strong", {}, less > 0 ? `${less}%` : "0%"), el("p", {}, less > 0 ? web ? `fewer tokens than reading all ${web} pages` : "fewer tokens than reading the whole document" : "saved. This document is short enough to read whole.", el("small", {}, "Estimated"))),
+    el("div", { class: "bars" }, bar(web ? `All ${web} pages` : "Whole document", d.full_tokens, ["whole", d.full_tokens]), bar(`With ${NAME}`, all, ["outline", d.outline_tokens], ["piece", d.slice_tokens])),
+    el("ul", { class: "legend" }, el("li", { class: "outline" }, `${web ? "Search and outlines" : "Outline"} ${num(d.outline_tokens)}`), el("li", { class: "piece" }, `${web ? "Passages" : "Answer"} ${num(d.slice_tokens)}`)));
   box.hidden = false;
 }
 
@@ -75,6 +76,35 @@ export function showLoading(card, url, onCancel) {
   card.replaceChildren(status, el("div", { class: "ghost", "aria-hidden": "true" }, el("i"), el("i"), el("i")),
     el("div", { class: "acts" }, el("button", { class: "btn quiet", type: "button", onclick: onCancel }, "Cancel")));
   return seconds => { status.lastChild.textContent = seconds < 5 ? `Reading ${host}` : `Still reading ${host}. Long documents can take up to a minute (${seconds}s).`; };
+}
+
+/** Real steps of a web search. Returns a function that takes each step as the server reports it. */
+export function showSteps(card, question, onCancel) {
+  const steps = [["Searching the web", "scan"], ["Reading pages", ""], ["Comparing what they say", ""]].map(([t]) => el("li", {}, el("span", { class: "scan", "aria-hidden": "true" }), el("span", {}, t)));
+  let at = 0, read = 0, of = 0;
+  const say = (i, text) => { steps[i].lastChild.textContent = text; };
+  const move = i => { at = i; steps.forEach((n, j) => { n.className = j < at ? "past" : j === at ? "active" : ""; if (j < at) n.firstChild.replaceWith(icon("check")); }); };
+  move(0);
+  card.replaceChildren(el("h2", { class: "asked" }, question), el("ol", { class: "steps-live" }, ...steps),
+    el("div", { class: "acts" }, el("button", { class: "btn quiet", type: "button", onclick: onCancel }, "Cancel")));
+  return ({ step, what }) => {
+    if (step === "found") say(0, `Found ${what[0]} pages${what[1] === "wikipedia" ? " on Wikipedia" : ""}`);
+    if (step === "reading") { of = what[0]; move(1); say(1, `Reading ${of} pages`); }
+    if (step === "read" && at === 1) say(1, `Read ${++read} of ${of} pages, latest ${what[0]}`);
+    if (step === "compare") { say(1, `Read ${read} of ${of} pages`); move(2); say(2, `Comparing the best ${what[0]}`); }
+  };
+}
+
+const VERDICT = { answer: "Answer", agrees: "Agrees", other: "Says something else", related: "Related", silent: "Does not mention it" };
+
+/** The pages that were compared, each with its own best line. */
+export function showSources(box, sources, at, onPick) {
+  box.replaceChildren(el("h2", {}, `${sources.length} sources compared`), el("ol", {}, ...sources.map((s, i) => {
+    const row = s.kind === "table" ? cells(s.line).map(tidy).filter(Boolean).join(", ") : s.line;
+    return el("li", {}, el("button", { type: "button", class: "from-" + s.verdict, "aria-pressed": i === at, disabled: !s.line, onclick: () => onPick(i) },
+      el("span", { class: "who" }, el("strong", {}, s.host), el("small", {}, VERDICT[s.verdict])), row && el("span", { class: "says" }, row)));
+  })));
+  box.hidden = false;
 }
 
 export function showMessage(card, { name, title, text, acts }) {

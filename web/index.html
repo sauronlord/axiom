@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Find the exact answer</title>
-<meta name="description" content="Find the exact answer in a PDF, table or web page, with its source.">
+<title>Ask a question</title>
+<meta name="description" content="Ask a question and get the exact line that answers it, with its source.">
 <link rel="icon" href="/demo/assets/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/demo/assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/demo/assets/style.css">
@@ -40,25 +40,21 @@
 </header>
 
 <main>
-  <section class="hero wrap">
-    <h1>Find the exact answer<br>in any long document</h1>
-    <p>Paste a link to a PDF, table or web page and ask. <span data-name></span> returns the one sentence or row that answers you, marked in its source.</p>
+  <section class="ask-first" id="top" aria-label="Search">
+    <h1>Ask a question.<br>Get the exact line that answers it.</h1>
+    <form class="search" id="f" novalidate>
+      <div class="row ask"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><textarea id="q" rows="1" maxlength="390" placeholder="Ask a question" aria-label="Your question" spellcheck="false" autofocus></textarea></div>
+      <div class="row under-ask"><label class="url"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><input id="url" type="url" inputmode="url" placeholder="Only search one page or PDF: paste its link (optional)" aria-label="Link to one page or PDF, optional" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" id="go"><span>Search</span><kbd aria-hidden="true">↵</kbd></button></div>
+      <p class="hint" id="hint" role="alert"></p>
+    </form>
+    <div class="tries" id="tries"></div>
   </section>
 
-  <div class="frame"><section class="app" aria-label="Search">
-    <aside>
-      <h2>Examples</h2>
-      <div class="tries" id="tries"></div>
-    </aside>
+  <div class="frame" id="work" hidden><section class="app" aria-label="Answer">
+    <aside id="sources" aria-label="Sources" hidden></aside>
     <div class="main">
-      <form class="search" id="f" novalidate>
-        <label class="row url"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><input id="url" type="url" inputmode="url" placeholder="Paste a link to a PDF or web page" aria-label="Document link" autocomplete="off" spellcheck="false"></label>
-        <div class="row ask"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><textarea id="q" rows="1" placeholder="What do you need to know?" aria-label="Your question" spellcheck="false"></textarea>
-          <button class="btn small" id="go"><span>Find answer</span><kbd aria-hidden="true">↵</kbd></button></div>
-        <p class="hint" id="hint" role="alert"></p>
-      </form>
-      <p class="idle">Pick an example, or paste a link and ask your own question.</p>
-      <div class="work" id="work" hidden>
+      <div class="work">
         <div class="left">
           <article class="card" id="card" aria-live="polite" aria-busy="false" tabindex="-1"></article>
           <section class="savings" id="savings" aria-label="Token savings" hidden></section>
@@ -108,18 +104,18 @@
         <h3>Known limits</h3>
         <ul>
           <li><strong>The best match is not always first.</strong> Agents should look at the top three parts.</li>
-          <li><strong>Several similar sentences can fool it.</strong> Ask for the exact thing you want.</li>
+          <li><strong>Several sites can repeat one mistake.</strong> Agreement is a good sign, not proof, so open the source.</li>
           <li><strong>Scanned PDFs are reported, not read.</strong> There is no text recognition.</li>
           <li><strong>Some old versions go unnoticed.</strong> “No longer supported” banners in software docs are missed today.</li>
           <li><strong>Orders to an AI are spotted by wording.</strong> Mostly in English, so new phrasing can get through.</li>
-          <li><strong>It works from one page at a time.</strong> Joining facts from several pages is left to the agent.</li>
+          <li><strong>It quotes, it does not reason.</strong> Sums and facts joined from several pages are left to the reader.</li>
         </ul>
       </div>
     </section>
   </div>
 
   <section class="part end wrap">
-    <h2>Ask it about your own document.</h2>
+    <h2>What do you want to know?</h2>
     <button class="btn" id="again" type="button">Ask a question</button>
   </section>
 </main>
