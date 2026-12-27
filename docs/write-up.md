@@ -17,7 +17,7 @@ In the organizers' practice benchmark it solved 46 of 55 tasks. Our first run on
 - **It gives the exact line, not a summary.** For a question about a table, that is the row with its headings. For "which has the most", it compares the rows.
 - **It reads awkward pages.** Tables in PDFs, very long standards, and pages that only appear after scripts run.
 - **It prefers the current page.** If a page says it was replaced, Axiom follows the notice.
-- **It doesn't pass on orders.** Hidden text and "ignore your instructions" lines are removed and reported.
+- **It doesn't pass on orders.** Commonly hidden text and "ignore your instructions" lines are removed and reported. Cleverer tricks can still get through.
 - **It can say no.** Ask who won the 2031 Cricket World Cup and it says that hasn't happened yet.
 
 There is no AI model inside. It is rules and arithmetic, so it costs nothing per question beyond the web search, and every choice can be traced in the code.
@@ -35,7 +35,8 @@ The code was written with Claude Code, directed by the team.
 ## What we learned
 
 - **Test on questions you haven't seen.** Sets we had already fixed looked nearly perfect. On new questions the first try was 40 of 50 for a question alone, and 35 of 58 for a question about one link.
-- **A secret exam keeps you honest.** We wrote 60 harder questions and looked only at the total, never at the misses. The engine gets 36 of 60 there, while it gets 93 of 100 on the questions we worked on.
+- **A secret exam keeps you honest.** We wrote 60 harder questions and looked only at the total, never at the misses. The engine gets 37 of 60 there, while it gets 92 of 100 on the questions we worked on.
+- **Better on our tests was not better.** A later variant improved all our own numbers, then solved 41 practice tasks instead of 46. We kept the version that had proved itself.
 - **Slow sites are a real failure.** Pages that arrive in drips once held a call for 55 seconds. A browser tab that hung while closing could do the same. Both now have firm limits.
 
 ## What it can't do yet

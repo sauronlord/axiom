@@ -4,8 +4,8 @@ Say the lines in quotes. Do the steps in bold. The limit is 3 minutes, so you ha
 
 ## Before you record
 
-1. Stop the demo if it is running (Ctrl+C in its window), then start it again with `python3 server.py --port 8787`. This loads the latest version.
-2. Open http://127.0.0.1:8787/demo in a full window. Close other tabs and turn off notifications.
+1. Open the demo. If it isn't running, start it with `.venv/bin/python server.py --port 8899` in the project folder.
+2. Open http://127.0.0.1:8899/demo in a full window. Close other tabs and turn off notifications.
 3. Ask each question below once as a rehearsal. The web changes, so if an answer looks different, change the line you say.
 
 ## 1. The problem (0:00 to 0:20)
