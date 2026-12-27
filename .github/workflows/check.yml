@@ -25,7 +25,12 @@ jobs:
           python tests/smoke.py http://127.0.0.1:8787
       - name: Code tests
         if: runner.os != 'Windows'
-        run: .venv/bin/python -m pytest -q
+        run: |
+          .venv/bin/python -m pytest -q > tests.txt 2>&1 || {
+            tail -80 tests.txt
+            { grep -E "^FAILED" tests.txt; grep -E "^E  " tests.txt | head -4; tail -1 tests.txt; } | cut -c1-300 | sed 's/^/::error::/'
+            exit 1
+          }
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
