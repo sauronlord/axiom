@@ -36,7 +36,9 @@ py start.py
 
 Then open http://127.0.0.1:8787/demo and ask a question. Paste a link as well to search just that page or PDF. Stop it with Ctrl+C.
 
-On Linux, if pages built by scripts come back short, the small browser is missing some system files. This adds them: `sudo .venv/bin/playwright install-deps chromium`
+It is checked on Linux, Windows and Mac [each time the code changes](https://github.com/sauronlord/axiom/actions).
+
+On Linux, pages that are built by scripts may come back short. The small browser that reads them may be missing some system files, which `sudo .venv/bin/playwright install-deps chromium` adds. Ubuntu 23.10 and newer also forbid the sandbox this browser needs. Everything else works without it.
 
 ### Do I need a key?
 
@@ -160,6 +162,7 @@ Except for the secret exam, the kept-aside questions and the first-try rows, the
 - The weakest kind is one question asked for several job roles: 5 of 10 in the secret exam, and none of the 4 such tasks in the practice benchmark.
 - In the secret exam, everyday questions (0 of 4) and the newest edition of something (4 of 8) are weak too.
 - Some role questions were partly tuned on, one role check was widened after we saw a correct answer it had refused ("512 MiB"), and one exam question was seen by accident. No change was made because of it. The kept-aside total was also used once to find which of several changes had made role answers worse, so it is not perfectly untouched.
+- On new versions of Ubuntu, and in Docker, there is no built-in browser, so pages built by scripts may come back short.
 - When the computer is badly overloaded, a call can pass 20 seconds. In normal use the slowest was about 18, for a company's yearly report.
 - It quotes. It does not reason, add things up, or join facts from several pages. Questions that need a conclusion from two or three pages get the facts, not the conclusion.
 - Vague questions about one page ("who built it") are the weakest.

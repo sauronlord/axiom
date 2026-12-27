@@ -23,6 +23,9 @@ jobs:
         run: |
           python start.py --port 8787 &
           python tests/smoke.py http://127.0.0.1:8787
+      - name: Let the small browser use its sandbox, which new versions of Ubuntu forbid
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Code tests
         if: runner.os != 'Windows'
         run: |
