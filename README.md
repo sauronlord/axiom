@@ -70,6 +70,7 @@ Before you share the address:
 
 - There is no sign-in. Anyone who has the address can search, and it uses up your key's credits.
 - The online version has no built-in browser, so pages built by scripts may come back short. It is best on your own computer.
+- The Docker image is made to fit a server with 512 MB of memory. There it reads one page at a time, the first 2 MB of a web page, and PDFs up to 8 MB, and it answers one demo question at a time. If it is busy it says so. With 2 GB or more you can lift this by setting `AXIOM_SMALL` to nothing. On your own computer none of this applies.
 - A free Render server sleeps when nobody uses it, so the first visit is slow, and it is slower at everything than a computer.
 
 ## Use it from an agent
@@ -109,7 +110,7 @@ Agents often open only the first part listed. So when the facts stand in differe
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 327 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 331 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. The server answers only the computer it runs on, and other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.

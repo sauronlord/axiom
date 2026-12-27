@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import urlsplit
@@ -33,6 +34,7 @@ from engine.library import companies, load_products, release_dates
 from engine.rank import best_line, get_slice, missing_names, outline as make_outline, role_view
 from engine.prizes import load as load_prizes
 from engine.search import asked_as, find
+from engine.workers import SMALL
 
 CONTRACT = "agent-search/1"
 OUTLINE = 3  # the contract allows 200, but every line costs the agent, and the best parts come first
@@ -175,6 +177,30 @@ async def only_here(req: Request, call_next):
     reply.headers["X-Frame-Options"] = "DENY"
     return reply
 
+
+ROOM = {"/demo/ask": 1, "/find": 2, "/inspect": 3, "/open": 3, "/demo/compare": 2} if SMALL else {}  # calls a small server takes at once
+UNDER_WAY = Counter()
+
+
+class Room:
+    """On a small server, says "busy" at once rather than running out of memory. A call counts until its last byte is sent."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path")
+        if scope["type"] != "http" or path not in ROOM:
+            return await self.app(scope, receive, send)
+        if UNDER_WAY[path] >= ROOM[path]:
+            return await JSONResponse({"error": {"code": "internal", "message": "This free server is busy with other questions. Please try again in a few seconds."}}, 503, {"Retry-After": "5"})(scope, receive, send)
+        UNDER_WAY[path] += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            UNDER_WAY[path] -= 1
+
+
+app.add_middleware(Room)
 
 CALLS = os.environ.get("ENGINE_CALL_LOG")  # a file name turns on a private record of practice calls, for finding out what went wrong
 

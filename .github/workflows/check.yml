@@ -44,3 +44,11 @@ jobs:
         run: |
           docker run -d --name axiom --memory 512m -p 127.0.0.1:8787:8787 axiom
           python3 tests/smoke.py http://127.0.0.1:8787 || { docker logs axiom; exit 1; }
+      - name: Send it large pages and many questions at once, and watch its memory
+        run: |
+          (while docker exec axiom cat /sys/fs/cgroup/memory.stat 2>/dev/null | awk '$1=="anon"{print int($2/1048576)}' >> memory.txt; do sleep 0.3; done) &
+          python3 tests/heavy.py http://127.0.0.1:8787 || { docker logs axiom | tail -30; exit 1; }
+          PEAK=$(sort -n memory.txt | tail -1)
+          echo "::notice::Peak memory $PEAK MB of 512, restarts or kills: $(docker inspect -f '{{.State.OOMKilled}} {{.State.Status}}' axiom)"
+          test "$(docker inspect -f '{{.State.OOMKilled}} {{.State.Status}}' axiom)" = "false running"
+          test "$PEAK" -lt 400

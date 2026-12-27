@@ -9,6 +9,7 @@ from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
 
 log = logging.getLogger("engine")
 NOW, SOON, LATER, IDLE = range(4)  # how urgent a piece of work is: a search is nearly done, a page someone waits for, a part of a PDF, a page whose reader has left
+SMALL = bool(os.environ.get("AXIOM_SMALL"))  # a server with little memory, such as a free host: no helpers, one page at a time, smaller pages
 BIG = 30_000  # bytes; smaller pages are read faster than they are handed over
 
 
@@ -23,7 +24,7 @@ def leave_with(parent):
 
 class Workers:
     def __init__(self, most=None):
-        self.most = most if most is not None else max(0, min(8, (os.cpu_count() or 2) - 2))
+        self.most = most if most is not None else 0 if SMALL else max(0, min(8, (os.cpu_count() or 2) - 2))
         self.pool, self.lives = None, 3
         self.busy, self.waiting = [], []  # the urgency of each piece under way, and [(urgency now, its turn)] of the rest
 
@@ -37,7 +38,7 @@ class Workers:
     async def run(self, work, size, *args, urgent=lambda: SOON):
         """work(*args) in a helper, or in a thread when it is small or the helpers are not available.
         `urgent()` is asked again each time a helper is free, since a page matters less once its reader has left."""
-        if not self.most or size <= BIG:
+        if not self.most and not SMALL or size <= BIG:
             return await asyncio.to_thread(work, *args)
         turn = asyncio.get_running_loop().create_future()
         self.waiting.append((urgent, turn))
@@ -50,11 +51,25 @@ class Workers:
                 self.busy.remove(turn.result())
                 self.next()
             raise
+        if SMALL:
+            return await self.alone(level, work, *args)
         try:
             return await self.help(work, *args)
         finally:
             self.busy.remove(level)
             self.next()
+
+    async def alone(self, level, work, *args):
+        """The only page being read. Its turn lasts until the thread is really done, also when the caller leaves earlier, so that pages never pile up in memory."""
+        def over(_=None):
+            self.busy.remove(level)
+            self.next()
+        if level == IDLE:
+            over()
+            raise RuntimeError("Nobody is waiting for this page any more.")
+        job = asyncio.ensure_future(asyncio.to_thread(work, *args))
+        job.add_done_callback(lambda t: (over(), t.cancelled() or t.exception()))
+        return await asyncio.shield(job)
 
     def next(self):
         """Gives the free helpers to whatever is most urgent. Two are kept from PDFs and forgotten pages, which take long."""

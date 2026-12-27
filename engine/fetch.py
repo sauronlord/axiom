@@ -17,10 +17,12 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .page import Page, parse_html, parse_pdf, parse_text
-from .workers import IDLE, LATER, NOW, SOON, Workers
+from .workers import IDLE, LATER, NOW, SMALL, SOON, Workers
 
 log = logging.getLogger("engine")
-MAX_BYTES = 40_000_000
+MAX_BYTES = 2_000_000 if SMALL else 40_000_000
+MAX_PDF_BYTES = 8_000_000 if SMALL else MAX_BYTES
+KEPT_BYTES = 6_000_000 if SMALL else math.inf  # of pages kept for the next question
 TTL = 300
 CALL_SECONDS = 18.5  # the contract allows 20 for a call
 LARGE_SECONDS = 55  # and 60 for a large source
@@ -109,7 +111,9 @@ class Fetcher:
                         longer = None
                         job["large"] = head[4] > LARGE_BYTES
                     body += chunk
-                    if len(body) > MAX_BYTES:
+                    if SMALL and "pdf" in head[2] and max(len(body), head[4]) > MAX_PDF_BYTES:
+                        raise EngineError("unsupported", f"This PDF is larger than {MAX_PDF_BYTES // 1_000_000} MB, which is the most this small server reads. Axiom reads it when it runs on your own computer.")
+                    if len(body) > (MAX_PDF_BYTES if "pdf" in head[2] else MAX_BYTES):
                         break
         except TimeoutError:
             if job is None or len(body) < 1000 or "pdf" in head[2]:
@@ -272,6 +276,8 @@ class Fetcher:
             if len(self.cache) > 400:
                 self.cache.pop(next(iter(self.cache)))
             self.cache[key] = (time.monotonic(), page)
+            while SMALL and len(self.cache) > 1 and sum(len(p.raw) for _, p in self.cache.values()) > KEPT_BYTES:
+                self.cache.pop(next(iter(self.cache)))
         return page
 
     async def paper(self, job, url, body, seconds):
