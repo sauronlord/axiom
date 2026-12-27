@@ -2,7 +2,9 @@
 
 A search engine for AI agents. It finds the right page, then hands over only the piece that answers the question, word for word, with its source. Built for Hack the Flame 2.0, Produck track (contract `agent-search/1`).
 
-**Try it live:** https://axiom-auk2.onrender.com (a free server that sleeps when nobody uses it, so the first visit can take a minute)
+**Try it live: https://axiom-auk2.onrender.com** Ask a question, or paste a link as well to search just that page or PDF.
+
+It runs on a small free server. After a quiet time the first visit can take about a minute, and an answer usually takes 7 to 16 seconds. If it says it is busy, try again a few seconds later. [What the live version leaves out](#what-is-different-online). It is faster and reads more [on your own computer](#run-it-on-your-computer).
 
 There are no AI model calls inside it. Everything is done by rules you can read in `engine/`.
 
@@ -55,9 +57,15 @@ To use a key, make a file called `.env` in this folder with one line, `TAVILY_AP
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sauronlord/axiom)
 
-You need a free [Render](https://render.com) account and your own Tavily key, which Render asks for. When it is ready, open the address Render gives you with `/demo` at the end.
+This is how the [live version](https://axiom-auk2.onrender.com) runs. To make your own:
 
-Or anywhere that runs Docker:
+1. Press the button and sign in to [Render](https://render.com). The free plan is enough.
+2. Give it a name, and paste your own free Tavily key next to `TAVILY_API_KEY`. You can leave it empty and add it later under Environment. Without a key it works, but Tavily often refuses searches from a shared server, so answers get weaker.
+3. Press Deploy Blueprint. After a few minutes, open the address Render shows.
+
+Render does not pick up new code by itself here. Press Manual Deploy, then Deploy latest commit.
+
+Or run it anywhere that has Docker:
 
 ```bash
 docker build -t axiom .
@@ -66,12 +74,13 @@ docker run -p 127.0.0.1:8787:8787 -e TAVILY_API_KEY=your-key axiom
 
 On your own host name, publish the port as your host needs it and add `-e AXIOM_PUBLIC_HOST=axiom.example.com`. Axiom refuses calls to any other name.
 
-Before you share the address:
+There is no sign-in. Anyone who has the address can search, and that uses up your key's searches.
 
-- There is no sign-in. Anyone who has the address can search, and it uses up your key's credits.
-- The online version has no built-in browser, so pages built by scripts may come back short. It is best on your own computer.
-- The Docker image is made to fit a server with 512 MB of memory. There it reads one page at a time, the first 2 MB of a web page, and PDFs up to 8 MB, and it answers one demo question at a time. If it is busy it says so. With 2 GB or more you can lift this by setting `AXIOM_SMALL` to nothing. On your own computer none of this applies.
-- A free Render server sleeps when nobody uses it, so the first visit is slow, and it is slower at everything than a computer.
+### What is different online
+
+- There is no built-in browser, so pages built by scripts may come back short.
+- The Docker image is made to fit a server with 512 MB of memory. There it reads one page at a time, the first 2 MB of a web page, and PDFs up to 8 MB, and it answers one demo question at a time. If it is busy it says so. In [a test with large pages and many questions at once](tests/heavy.py) it used at most 175 MB. With 2 GB or more you can lift this by setting `AXIOM_SMALL` to nothing. On your own computer none of this applies.
+- A free Render server has a small part of one processor, so it is slower at everything, and some very large pages take too long. It sleeps when nobody uses it.
 
 ## Use it from an agent
 
@@ -81,7 +90,7 @@ The same server answers agents:
 curl -s http://127.0.0.1:8787/inspect -H 'content-type: application/json' -d '{"contract":"agent-search/1","url":"https://arxiv.org/pdf/1512.03385","query":"ResNet-152 single-model top-5 error"}'
 ```
 
-Take a `slice_id` from the reply and send it to `/open` with the same `url`.
+To try it without installing anything, use `https://axiom-auk2.onrender.com` in place of `http://127.0.0.1:8787`. Take a `slice_id` from the reply and send it to `/open` with the same `url`.
 
 ## How it works
 
@@ -92,7 +101,7 @@ question ──> /find ────> search.py  Tavily or Wikipedia, or a site's
                          prizes.py  finds the official Nobel page of a laureate a question only describes
                          rank.py    fit to the question and role, date, trust
 page ──────> /inspect ─> fetch.py   safe download, sign-in, time limits
-                         workers.py reads large pages in helper processes
+                         workers.py reads large pages in helper processes, or one at a time on a small server
                          browser.py headless Chromium, only when a page is built by scripts
                          page.py    sections, tables, charts, dates, "outdated" notices
                          safety.py  removes hidden text and orders aimed at an AI
@@ -113,7 +122,7 @@ Agents often open only the first part listed. So when the facts stand in differe
 | `tests/` | 331 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
-**Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. The server answers only the computer it runs on, and other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
+**Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. On your computer the server answers only that computer. Online it answers only at its own address. Other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
 
 **Time limits.** A call is answered or given up within 18.5 seconds, because the contract allows 20. A large PDF gets up to 55 of the 60 seconds the contract allows for large sources. If a page is only half loaded when time runs out, the reply says so with a `partial` warning.
 
@@ -123,7 +132,7 @@ Real public pages, last run on 27 December 2026. Pages change, so your numbers m
 
 | What was checked | Result | Command |
 | --- | --- | --- |
-| **The organizers' practice benchmark** | 46 of 55, on run 17, with this very engine, and the same on runs 13 and 14 with slightly older ones. Our first run on these 55 tasks: 19. Two other variants scored 41 and 43 on runs 15 and 16, so they were not used. A few points either way come from the live web | `bash practice.sh` |
+| **The organizers' practice benchmark** | 46 of 55, on run 17, with this engine on a computer, and the same on runs 13 and 14 with slightly older ones. Our first run on these 55 tasks: 19. Two other variants scored 41 and 43 on runs 15 and 16, so they were not used. A few points either way come from the live web | `bash practice.sh` |
 | **Our secret exam:** 60 harder questions of 8 kinds. The person changing the engine sees totals only | 37 of 60. A few either way is chance | `bench/exam.py` |
 | Our broad set, questions kept aside: 67 of 18 kinds, checked at milestones only | 47 of 67 | `bench/broad.py held-out` |
 | Our broad set, questions we worked on | 93 of 100 | `bench/broad.py work` |
