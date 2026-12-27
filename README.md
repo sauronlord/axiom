@@ -2,9 +2,13 @@
 
 A search engine for AI agents. It finds the right page, then hands over only the piece that answers the question, word for word, with its source. Built for Hack the Flame 2.0, Produck track (contract `agent-search/1`).
 
-**Try it live: https://axiom-auk2.onrender.com** Ask a question, or paste a link as well to search just that page or PDF.
+**Try it live: https://axiom-auk2.onrender.com** Ask a question, or paste a link as well to search just that page or PDF. For example:
 
-It runs on a small free server. After a quiet time the first visit can take about a minute, and an answer usually takes 7 to 16 seconds. If it says it is busy, try again a few seconds later. [What the live version leaves out](#what-is-different-online). It is faster and reads more [on your own computer](#run-it-on-your-computer).
+- How tall is the Burj Khalifa?
+- Who won the 2022 FIFA World Cup?
+- How tall is the Eiffel Tower? With the link https://en.wikipedia.org/wiki/Eiffel_Tower
+
+It runs in Docker on a small free Render server, and searches the web with a Tavily key that is stored only there. After a quiet time the first visit can take about a minute, and an answer usually takes 7 to 16 seconds. If it says it is busy, try again a few seconds later. [What the live version leaves out](#what-is-different-online). It is faster and reads more [on your own computer](#run-it-on-your-computer).
 
 There are no AI model calls inside it. Everything is done by rules you can read in `engine/`.
 
@@ -132,7 +136,7 @@ Real public pages, last run on 27 December 2026. Pages change, so your numbers m
 
 | What was checked | Result | Command |
 | --- | --- | --- |
-| **The organizers' practice benchmark** | 46 of 55, on run 17, with this engine on a computer, and the same on runs 13 and 14 with slightly older ones. Our first run on these 55 tasks: 19. Two other variants scored 41 and 43 on runs 15 and 16, so they were not used. A few points either way come from the live web | `bash practice.sh` |
+| **The organizers' practice benchmark** (practice only, not the final) | 46 of 55, on run 17, with this engine on a computer, and the same on runs 13 and 14 with slightly older ones. Our first run on these 55 tasks: 19. Two other variants scored 41 and 43 on runs 15 and 16, so they were not used. A few points either way come from the live web | `bash practice.sh` |
 | **Our secret exam:** 60 harder questions of 8 kinds. The person changing the engine sees totals only | 37 of 60. A few either way is chance | `bench/exam.py` |
 | Our broad set, questions kept aside: 67 of 18 kinds, checked at milestones only | 47 of 67 | `bench/broad.py held-out` |
 | Our broad set, questions we worked on | 93 of 100 | `bench/broad.py work` |
