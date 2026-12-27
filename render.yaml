@@ -1,0 +1,9 @@
+# Used by the "Deploy to Render" button in the README. The key is asked for while deploying and is never stored here.
+services:
+  - type: web
+    name: axiom
+    runtime: docker
+    plan: free
+    envVars:
+      - key: TAVILY_API_KEY
+        sync: false

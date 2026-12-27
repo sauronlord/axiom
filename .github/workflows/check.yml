@@ -1,0 +1,38 @@
+name: check
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.14"}
+          - {os: windows-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.14"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - name: Start it as the README says, then ask it real things
+        run: |
+          python start.py --port 8787 &
+          python tests/smoke.py http://127.0.0.1:8787
+      - name: Code tests
+        if: runner.os != 'Windows'
+        run: .venv/bin/python -m pytest -q
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t axiom .
+      - name: Start it with the memory a free host gives, then ask it real things
+        run: |
+          docker run -d --name axiom --memory 512m -p 127.0.0.1:8787:8787 axiom
+          python3 tests/smoke.py http://127.0.0.1:8787 || { docker logs axiom; exit 1; }

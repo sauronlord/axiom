@@ -14,25 +14,61 @@ An agent that opens a web page usually gets all of it: tens of thousands of toke
 2. **Pages can give orders.** Hidden text and sentences that order an AI around are removed and reported as `injection`.
 3. **Old pages win.** `/find` reads each page's date and "superseded by" notice, follows it to the current page and ranks that first.
 
-## Set up
+## Run it on your computer
 
-You need Python 3.11 or newer. It was built and tested only on Python 3.14 on macOS.
+You need [Python 3.11 or newer](https://www.python.org/downloads/) and [Git](https://git-scm.com/downloads). The first start sets everything up and takes a few minutes.
 
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/playwright install --only-shell chromium
-```
-
-Web search uses [Tavily](https://tavily.com), then Wikipedia if Tavily refuses. It works without a key at a low limit. To raise the limit, put `TAVILY_API_KEY=...` in a file called `.env`. That file is never committed, and the key never reaches the browser.
-
-## Run
+**Mac or Linux**
 
 ```bash
-python3 server.py --port 8787
+git clone https://github.com/sauronlord/axiom.git
+cd axiom
+python3 start.py
 ```
 
-Then open http://127.0.0.1:8787/demo and ask a question. Paste a link as well to search just that page or PDF.
+**Windows**
+
+```bash
+git clone https://github.com/sauronlord/axiom.git
+cd axiom
+py start.py
+```
+
+Then open http://127.0.0.1:8787/demo and ask a question. Paste a link as well to search just that page or PDF. Stop it with Ctrl+C.
+
+On Linux, if pages built by scripts come back short, the small browser is missing some system files. This adds them: `sudo .venv/bin/playwright install-deps chromium`
+
+### Do I need a key?
+
+| | Without a key | With your own free [Tavily](https://tavily.com) key |
+| --- | --- | --- |
+| Ask about one link or PDF | Works | Works |
+| Ask the whole web | Works, but at a low shared limit. When it is used up, only Wikipedia is searched and answers get weaker | Works, up to your key's limit |
+
+To use a key, make a file called `.env` in this folder with one line, `TAVILY_API_KEY=your-key`, and start again. That file is never committed, and the key never reaches the browser.
+
+## Put it online
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sauronlord/axiom)
+
+You need a free [Render](https://render.com) account and your own Tavily key, which Render asks for. When it is ready, open the address Render gives you with `/demo` at the end.
+
+Or anywhere that runs Docker:
+
+```bash
+docker build -t axiom .
+docker run -p 127.0.0.1:8787:8787 -e TAVILY_API_KEY=your-key axiom
+```
+
+On your own host name, publish the port as your host needs it and add `-e AXIOM_PUBLIC_HOST=axiom.example.com`. Axiom refuses calls to any other name.
+
+Before you share the address:
+
+- There is no sign-in. Anyone who has the address can search, and it uses up your key's credits.
+- The online version has no built-in browser, so pages built by scripts may come back short. It is best on your own computer.
+- A free Render server sleeps when nobody uses it, so the first visit is slow, and it is slower at everything than a computer.
+
+## Use it from an agent
 
 The same server answers agents:
 
@@ -69,7 +105,7 @@ Agents often open only the first part listed. So when the facts stand in differe
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 324 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 326 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. The server answers only the computer it runs on, and other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.

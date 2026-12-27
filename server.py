@@ -3,8 +3,11 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VENV = os.path.join(HERE, ".venv", "bin", "python")
+VENV = os.path.join(HERE, ".venv", *(("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")))
 if __name__ == "__main__" and os.path.exists(VENV) and os.path.realpath(sys.prefix) != os.path.realpath(os.path.join(HERE, ".venv")):
+    if os.name == "nt":  # there, the new program would leave the window it was started in
+        import subprocess
+        sys.exit(subprocess.run([VENV, *sys.argv]).returncode)
     os.execv(VENV, [VENV, *sys.argv])  # so plain `python3 server.py` finds its packages
 
 import argparse
@@ -148,16 +151,25 @@ def size(x):
     return len(json.dumps(x, ensure_ascii=False).encode())
 
 
+HOME_NAMES = {"127.0.0.1", "localhost", "::1"}
+
+
+def names():
+    """The addresses this server answers to: this computer, and when it is deployed, its own public name. Render says what that is."""
+    given = f"{os.environ.get('AXIOM_PUBLIC_HOST', '')},{os.environ.get('RENDER_EXTERNAL_HOSTNAME', '')}"
+    return HOME_NAMES | {x.strip().lower() for x in given.split(",") if x.strip()}
+
+
 @app.middleware("http")
 async def only_here(req: Request, call_next):
-    """This server is for programs on this computer. A web page elsewhere may not call it, or show the demo in a frame, and so spend its searches."""
+    """This server is for programs on this computer, or for callers of its own public name. A web page elsewhere may not call it, or show the demo in a frame, and so spend its searches."""
     host = req.headers.get("host", "")
     try:
-        ours = urlsplit("//" + host).hostname in ("127.0.0.1", "localhost", "::1")
+        ours = urlsplit("//" + host).hostname in names()
     except ValueError:
         ours = False
     if not ours or "origin" in req.headers and urlsplit(req.headers["origin"]).netloc != host or req.headers.get("sec-fetch-site") == "cross-site" and req.method != "GET":
-        return fail("blocked", "Only programs and pages on this computer may use this server.")
+        return fail("blocked", "Only programs and pages on this computer may use this server." if names() == HOME_NAMES else "This server answers only at its own address.")
     reply = await call_next(req)
     reply.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     reply.headers["X-Frame-Options"] = "DENY"
@@ -345,5 +357,8 @@ if __name__ == "__main__":
     import uvicorn
     a = argparse.ArgumentParser()
     a.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8787))
+    a.add_argument("--host", default=os.environ.get("AXIOM_BIND") or "127.0.0.1", help="0.0.0.0 only inside a container")
+    a = a.parse_args()
     load_env()
-    uvicorn.run(app, host="127.0.0.1", port=a.parse_args().port, log_level="warning")
+    print(f"Axiom is starting. Open http://127.0.0.1:{a.port}/demo", flush=True)
+    uvicorn.run(app, host=a.host, port=a.port, log_level="warning")

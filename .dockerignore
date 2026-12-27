@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.env
+.env.*
+.team
+.practice
+*.log
+__pycache__
+bench
+tests
+docs

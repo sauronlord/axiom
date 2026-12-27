@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 [[ "${MODE:-practice}" == practice ]] || { echo 'This script only does practice runs. Nothing was sent.' >&2; exit 2; }
 root=$PWD
 ref=${ENGINE_REF:-engine-stable}  # a finished, committed version, so work in progress is never scored
+git rev-parse -q --verify "$ref^{commit}" >/dev/null || ref=HEAD  # a fresh clone has no such tag
 
 [[ -f run-benchmark.sh ]] || curl -fsSL https://hack.produck.dev/flame/run-benchmark.sh -o run-benchmark.sh
 grep -q TEAM_NAME run-benchmark.sh || { echo 'run-benchmark.sh is an old version. Delete it and run this again.' >&2; exit 2; }
