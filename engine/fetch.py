@@ -26,6 +26,7 @@ CALL_SECONDS = 18.5  # the contract allows 20 for a call
 LARGE_SECONDS = 55  # and 60 for a large source
 LARGE_BYTES = 3_000_000
 FETCH_SECONDS = 12  # for one page to arrive, sign-in and redirects included
+AGAIN = 3  # seconds without a single byte before a page is asked for once more
 PDF_SECONDS = 90  # half a PDF is no use, so its download goes on and the next call finds it ready
 REFUSAL = re.compile(r"(?:don['’]t|do not) have permission to access|^\s*access (?:to this page has been )?denied|verify(?:ing)? (?:that )?you are (?:a )?human|enable javascript and cookies to continue|checking (?:if the site connection is secure|your browser before)|^\s*just a moment\.\.\.", re.I | re.M)
 AGENT = "Mozilla/5.0 (compatible; AxiomSearch/1.0; search engine for AI agents)"
@@ -101,6 +102,8 @@ class Fetcher:
             async with asyncio.timeout_at(until or asyncio.get_running_loop().time() + FETCH_SECONDS) as limit, aclosing(self.receive(url, account, method, data, jar)) as pieces:
                 longer = asyncio.get_running_loop().time() + PDF_SECONDS
                 async for head, chunk in pieces:
+                    if job is not None:
+                        job["started"] = True
                     if longer and job is not None and "pdf" in head[2]:
                         limit.reschedule(longer)
                         longer = None
@@ -212,13 +215,33 @@ class Fetcher:
         """True while a large PDF is on its way, which the contract gives more time."""
         return self.jobs.get(self.key(url.split("#")[0], account), {}).get("large", False)
 
+    async def twice(self, url, until, job):
+        """A connection that hangs is common and says little about the site: when nothing has arrived after a few seconds the page is asked for once more, and the first answer counts."""
+        first = asyncio.ensure_future(self.raw(url, None, jar=None, until=until, job=job))
+        tries = {first}
+        try:
+            await asyncio.wait(tries, timeout=AGAIN)
+            if first.done() and not (not first.cancelled() and isinstance(first.exception(), httpx.TransportError)) or job.get("started") or re.search(r"\.(?:wikipedia|wikidata)\.org$", urlsplit(url).hostname or ""):
+                return await first
+            tries.add(asyncio.ensure_future(self.raw(url, None, jar=None, until=until, job=job)))
+            while True:
+                done, waiting = await asyncio.wait(tries, return_when=asyncio.FIRST_COMPLETED)
+                good = next((t for t in done if not t.exception()), None)
+                if good or not waiting:
+                    return (good or first).result()
+                await asyncio.wait(waiting)
+        finally:
+            for t in tries:
+                t.cancel()
+            await asyncio.gather(*tries, return_exceptions=True)
+
     async def load(self, url, account, key) -> Page:
         began = time.monotonic()
         try:
             jar, job, until = None, self.jobs.setdefault(key, {}), asyncio.get_running_loop().time() + FETCH_SECONDS
             if account and origin(url) == home_of(account, url):
                 jar = await self.sign_in(account, until)
-            final, status, ctype, body, enc = await self.raw(url, account, jar=jar, until=until, job=job)
+            final, status, ctype, body, enc = await (self.raw(url, account, jar=jar, until=until, job=job) if account else self.twice(url, until, job))
         except httpx.TimeoutException:
             raise EngineError("internal", "The page took too long to answer.")
         except httpx.HTTPError as e:

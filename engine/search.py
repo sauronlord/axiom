@@ -302,6 +302,18 @@ def foreign(url):
     return bool(re.search(r"(?:^|&)(?:hl|lang|locale)=(?!en)[a-z]{2}", u.query, re.I))
 
 
+def in_english(url):
+    """Where the English version of a translated page usually is: /en/news/ for /zh_cn/news/. None when its address names no language."""
+    u = urlsplit(url)
+    folders = u.path.split("/")
+    for n, x in enumerate(folders):
+        if x and foreign(f"https://a.test/{x}/"):
+            return urlunsplit((u.scheme, u.netloc, "/".join(folders[:n] + ["en"] + folders[n + 1:]), u.query, ""))
+        if x and n > 2:
+            break
+    return None
+
+
 async def announcements(client, query):
     """The maker's own page for each release asked about, best first."""
     name, site, wanted = await releases(client, query)
@@ -317,6 +329,8 @@ async def announcements(client, query):
         lists = await asyncio.gather(*(web_search(client, ask + x, None) for x in dict.fromkeys(("", only))))
         got = [h for group in zip_longest(*lists) for h in group if h]
         # The source text of a page, "x-released.md", often lacks the date that the page itself shows.
+        # Search may know only a translation of the announcement. Its English version is tried in its place, and dropped again if there is none.
+        got = [h | {"url": en, "title": f"{name} {cycle}", "snippet": ""} if ours(h["url"]) and foreign(h["url"]) and (en := in_english(h["url"])) else h for h in got]
         got = dedupe([y for h in got for y in ([h | {"url": h["url"][:-3]}, h] if h["url"].endswith(".md") and "github" not in h["url"] else [h])])
         number = re.compile(rf"(?<!\d){re.escape(cycle).replace(chr(92) + '.', '[._-]?')}(?!\d)")
         return [h | {"release": (cycle, day)} for h in got if ours(h["url"]) and not foreign(h["url"]) and not early.search(h["url"] + " " + h["title"])
