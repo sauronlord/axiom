@@ -5,5 +5,8 @@ services:
     runtime: docker
     plan: free
     envVars:
+      # The free plan has a tenth of a processor, so Axiom starts no helper processes for big pages.
+      - key: PYTHON_CPU_COUNT
+        value: "2"
       - key: TAVILY_API_KEY
         sync: false

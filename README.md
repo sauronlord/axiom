@@ -2,6 +2,8 @@
 
 A search engine for AI agents. It finds the right page, then hands over only the piece that answers the question, word for word, with its source. Built for Hack the Flame 2.0, Produck track (contract `agent-search/1`).
 
+**Try it live:** https://axiom-auk2.onrender.com (a free server that sleeps when nobody uses it, so the first visit can take a minute)
+
 There are no AI model calls inside it. Everything is done by rules you can read in `engine/`.
 
 **Team ONYX:** Mayank Malik and Avni Balhara
@@ -107,7 +109,7 @@ Agents often open only the first part listed. So when the facts stand in differe
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 326 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 327 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. The server answers only the computer it runs on, and other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.

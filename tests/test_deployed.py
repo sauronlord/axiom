@@ -20,3 +20,8 @@ def test_deployed_it_answers_to_its_own_name(monkeypatch):
     assert code("axiom-x1.onrender.com", origin="https://axiom-x1.onrender.com") == 200
     assert code("evil.example") != 200 and code("axiom-x1.onrender.com", origin="https://evil.example") != 200
     assert code("axiom-x1.onrender.com.evil.example") != 200
+
+
+def test_the_bare_address_opens_the_demo():
+    r = TestClient(server.app, base_url="http://127.0.0.1").get("/")
+    assert r.status_code == 200 and r.url.path == "/demo"

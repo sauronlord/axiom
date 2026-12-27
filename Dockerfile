@@ -3,7 +3,7 @@ FROM python:3.14-slim
 ENV PYTHONUNBUFFERED=1 AXIOM_BIND=0.0.0.0 PORT=8787
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && pip uninstall --yes playwright
 COPY server.py ./
 COPY engine ./engine
 COPY web ./web

@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -263,6 +263,11 @@ class Compare(Strict):
 
 class Ask(Strict):
     query: str = Field(min_length=2, max_length=390)
+
+
+@app.get("/")
+async def front():
+    return RedirectResponse("/demo")
 
 
 @app.get("/demo")

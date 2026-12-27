@@ -12,7 +12,7 @@ Last updated: 27 December 2026.
 | Practice runs 15 and 16, variants that were not used | 41 and 43 of 55 |
 | Secret exam | 37 of 60; a difference of 1 to 3 is noise |
 | Our questions: worked on, kept aside | 93 of 100, 47 of 67 |
-| Code tests | 326 pass, and the organizers' contract check |
+| Code tests | 327 pass, and the organizers' contract check |
 
 ## Still weak
 
