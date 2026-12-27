@@ -35,7 +35,7 @@ The code was written with Claude Code, directed by the team.
 ## What we learned
 
 - **Test on questions you haven't seen.** Sets we had already fixed looked nearly perfect. On new questions the first try was 40 of 50 for a question alone, and 35 of 58 for a question about one link.
-- **A secret exam keeps you honest.** We wrote 60 harder questions and looked only at the total, never at the misses. The engine gets 37 of 60 there, while it gets 92 of 100 on the questions we worked on.
+- **A secret exam keeps you honest.** We wrote 60 harder questions and looked only at the total, never at the misses. The engine gets 37 of 60 there, while it gets 93 of 100 on the questions we worked on.
 - **Better on our tests was not better.** A later variant improved all our own numbers, then solved 41 practice tasks instead of 46. We kept the version that had proved itself.
 - **Slow sites are a real failure.** Pages that arrive in drips once held a call for 55 seconds. A browser tab that hung while closing could do the same. Both now have firm limits.
 

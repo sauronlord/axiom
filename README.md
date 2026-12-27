@@ -69,7 +69,7 @@ Agents often open only the first part listed. So when the facts stand in differe
 | `server.py` | The three endpoints, limits, errors, and the demo |
 | `engine/` | The parts above, and `answer.py`, which the demo uses to compare up to six sources for a question with no link |
 | `web/` | The demo page. Plain JavaScript, no build step |
-| `tests/` | 317 tests, all on local pages, so no internet or key is needed |
+| `tests/` | 324 tests, all on local pages, so no internet or key is needed |
 | `bench/` | Measurements on real public pages |
 
 **Safety.** Private and internal addresses are refused, on every redirect too, and again once connected. The server answers only the computer it runs on, and other websites can't call it from your browser. Sign-in details go only to their own host. Page text is shown as text, never run as HTML.
@@ -82,10 +82,10 @@ Real public pages, last run on 27 December 2026. Pages change, so your numbers m
 
 | What was checked | Result | Command |
 | --- | --- | --- |
-| **The organizers' practice benchmark** | 46 of 55, on run 14, with this very engine. Our first run on these 55 tasks: 19. A later variant did better in our own checks but scored 41 on run 15, so it was not used | `bash practice.sh` |
+| **The organizers' practice benchmark** | 46 of 55, on run 17, with this very engine, and the same on runs 13 and 14 with slightly older ones. Our first run on these 55 tasks: 19. Two other variants scored 41 and 43 on runs 15 and 16, so they were not used. A few points either way come from the live web | `bash practice.sh` |
 | **Our secret exam:** 60 harder questions of 8 kinds. The person changing the engine sees totals only | 37 of 60. A few either way is chance | `bench/exam.py` |
 | Our broad set, questions kept aside: 67 of 18 kinds, checked at milestones only | 47 of 67 | `bench/broad.py held-out` |
-| Our broad set, questions we worked on | 92 of 100 | `bench/broad.py work` |
+| Our broad set, questions we worked on | 93 of 100 | `bench/broad.py work` |
 | One question asked for three job roles, on 8 products | 7 of 8 after fixes, 3 of 8 on the first try | `bench/broad.py all role2` |
 | **As a plain agent works:** short keyword searches, first three results, first piece of each only | 37 of 38 on the questions used for tuning (first version: 22 of 38), and 15 of 17 and 19 of 20 on two later sets, which were also looked at since | `bench/agent.py`, then `held-out`, then `fresh` |
 | Hard formats (PDF tables, big tables, long specs): answer in the first piece | 10 of 11 | `bench/probe.py` |

@@ -6,12 +6,13 @@ Last updated: 27 December 2026.
 
 | Check | Score |
 | --- | --- |
-| Practice run 14, this engine | 46 of 55 |
+| Practice run 17, this engine | 46 of 55 |
+| Practice run 14, before the last two fixes | 46 of 55 |
 | Practice run 13, a slightly older engine | 46 of 55 |
-| Practice run 15, a later variant that was not used | 41 of 55 |
+| Practice runs 15 and 16, variants that were not used | 41 and 43 of 55 |
 | Secret exam | 37 of 60; a difference of 1 to 3 is noise |
-| Our questions: worked on, kept aside | 92 of 100, 47 of 67 |
-| Code tests | 317 pass, and the organizers' contract check |
+| Our questions: worked on, kept aside | 93 of 100, 47 of 67 |
+| Code tests | 324 pass, and the organizers' contract check |
 
 ## Still weak
 
